@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { useUsers } from '../hooks.js';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import IssueTable from '../components/IssueTable.jsx';
 
-export default function MyIssues() {
-  const users = useUsers();
+export default function MyTasks() {
   const [issues, setIssues] = useState(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState(null);
@@ -18,7 +16,7 @@ export default function MyIssues() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>My open issues</h1>
+        <h1>My tasks</h1>
       </div>
       {error && <div className="alert">{error}</div>}
       {!issues ? (
@@ -31,7 +29,6 @@ export default function MyIssues() {
       {selected && (
         <IssueDetailModal
           issueId={selected}
-          users={users}
           onClose={() => {
             setSelected(null);
             load();

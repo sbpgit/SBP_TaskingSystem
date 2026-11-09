@@ -8,7 +8,7 @@ import EmployeeForm from '../components/EmployeeForm.jsx';
 
 export default function EmployeeDetail() {
   const { employeeId } = useParams();
-  const { user, isAdmin } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
   const [emp, setEmp] = useState(null);
   const [teams, setTeams] = useState([]);
   const [error, setError] = useState('');
@@ -81,23 +81,41 @@ export default function EmployeeDetail() {
 
       <div className="two-col">
         <div className="panel grow">
-          {!isAdmin && <p className="muted small">Only Managers can edit employee records.</p>}
-          <EmployeeForm key={formKey} initial={emp} teams={teams} readOnly={!isAdmin} onSubmit={save} submitLabel="Save changes" />
+          {!isSuperAdmin && (
+            <p className="muted small">
+              Only Super Admins can edit employee records, roles and client assignments. Managers add people to their clients
+              from the client page.
+            </p>
+          )}
+          <EmployeeForm key={formKey} initial={emp} teams={teams} readOnly={!isSuperAdmin} onSubmit={save} submitLabel="Save changes" />
         </div>
 
         <div className="side-col">
           <div className="panel">
             <div className="details-title">Summary</div>
             <dl className="facts">
-              <dt>Team</dt>
-              <dd>{emp.team_id ? <Link to={`/teams/${emp.team_id}`}>{emp.team_name}</Link> : '—'}</dd>
-              {emp.leads_teams && (
+              <dt>{emp.team_ids.length > 1 ? 'Clients' : 'Client'}</dt>
+              <dd>
+                {emp.role === 'super_admin'
+                  ? 'All clients'
+                  : emp.team_ids.length === 0
+                    ? '—'
+                    : emp.team_ids.every((id) => teams.some((t) => t.id === id))
+                      ? emp.team_ids.map((id, i) => (
+                          <span key={id}>
+                            {i > 0 && ', '}
+                            <Link to={`/clients/${id}`}>{teams.find((t) => t.id === id).name}</Link>
+                          </span>
+                        ))
+                      : emp.team_name}
+              </dd>
+              {emp.leads_projects && (
                 <>
-                  <dt>Leads</dt>
-                  <dd>{emp.leads_teams}</dd>
+                  <dt>Project lead of</dt>
+                  <dd>{emp.leads_projects}</dd>
                 </>
               )}
-              <dt>Open issues</dt>
+              <dt>Open tasks</dt>
               <dd>{emp.open_issues}</dd>
               <dt>Joined</dt>
               <dd>{formatDate(emp.joined_on) || '—'}</dd>
@@ -106,7 +124,7 @@ export default function EmployeeDetail() {
             </dl>
           </div>
 
-          {isAdmin && (
+          {isSuperAdmin && (
             <>
               <form className="panel form" onSubmit={resetPassword}>
                 <div className="details-title">Reset password</div>
@@ -126,7 +144,7 @@ export default function EmployeeDetail() {
                   <div className="details-title">{emp.status === 'active' ? 'Deactivate' : 'Reactivate'}</div>
                   <p className="muted small">
                     {emp.status === 'active'
-                      ? 'Blocks login. Their issues and comments are kept.'
+                      ? 'Blocks login. Their tasks and comments are kept.'
                       : 'Allows this employee to log in again.'}
                   </p>
                   <button className={emp.status === 'active' ? 'btn btn-danger' : 'btn btn-primary'} onClick={toggleStatus}>

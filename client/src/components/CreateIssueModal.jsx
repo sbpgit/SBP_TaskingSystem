@@ -1,23 +1,35 @@
 import { useState } from 'react';
 import { api } from '../api.js';
-import { PRIORITIES, STATUSES, TYPES } from '../constants.js';
-import { useEpics } from '../hooks.js';
+import { useAuth } from '../AuthContext.jsx';
+import { PRIORITIES, TYPES } from '../constants.js';
+import { useEpics, useProject } from '../hooks.js';
 import { Modal } from './Bits.jsx';
 
+// Creates a task, bug, story or epic ("issue" in the code).
+// canManage: the user manages the project's (or this epic's) tasks: they can create epics and assign anyone.
+// Everyone else in the client creates tasks, bugs and (Team Leads only) stories and can assign them only to themselves.
+// Team Members can create only tasks and bugs.
+const MEMBER_TYPES = ['task', 'bug'];
 export default function CreateIssueModal({
   projectId,
   users,
-  defaultStatus = 'todo',
+  canManage = false,
+  defaultStatus = '', // a stage key of the project; empty = the project's first stage
   defaultType = 'task',
   defaultEpicId = '',
+  childOfEpic = false, // created from an epic: type cannot be epic and the epic is fixed
   onClose,
   onCreated,
 }) {
+  const { user } = useAuth();
   const epics = useEpics(projectId);
+  const stages = useProject(projectId).project?.stages || [];
+  const typeAllowed = (t) =>
+    canManage ? t !== 'epic' || !childOfEpic : user.role === 'member' ? MEMBER_TYPES.includes(t) : t !== 'epic';
   const [form, setForm] = useState({
     title: '',
     description: '',
-    type: defaultType,
+    type: typeAllowed(defaultType) ? defaultType : 'task',
     priority: 'medium',
     status: defaultStatus,
     assignee_id: '',
@@ -29,6 +41,12 @@ export default function CreateIssueModal({
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const isEpic = form.type === 'epic';
 
+  // A Team Lead assigned to the chosen epic manages its tasks, so they may assign anyone.
+  const selectedEpic = epics.find((ep) => String(ep.id) === String(form.epic_id));
+  const assignsAnyone = canManage || (user.role === 'team_lead' && selectedEpic?.assignee_id === user.id);
+  const assignees = assignsAnyone ? users : users.filter((u) => u.id === user.id);
+  const types = TYPES.filter((t) => typeAllowed(t.value));
+
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -38,7 +56,7 @@ export default function CreateIssueModal({
         method: 'POST',
         body: {
           ...form,
-          assignee_id: form.assignee_id ? Number(form.assignee_id) : null,
+          assignee_id: form.assignee_id && assignees.some((u) => String(u.id) === form.assignee_id) ? Number(form.assignee_id) : null,
           epic_id: !isEpic && form.epic_id ? Number(form.epic_id) : null,
         },
       });
@@ -50,14 +68,14 @@ export default function CreateIssueModal({
   };
 
   return (
-    <Modal title={isEpic ? 'Create epic' : 'Create issue'} onClose={onClose}>
+    <Modal title={isEpic ? 'Create epic' : 'Create task'} onClose={onClose}>
       <form onSubmit={submit} className="form">
         {error && <div className="alert">{error}</div>}
         <div className="form-row">
           <label>
-            Issue type
+            Type
             <select value={form.type} onChange={set('type')}>
-              {TYPES.map((t) => (
+              {types.map((t) => (
                 <option key={t.value} value={t.value}>
                   {t.label}
                 </option>
@@ -67,9 +85,9 @@ export default function CreateIssueModal({
           <label>
             Status
             <select value={form.status} onChange={set('status')}>
-              {STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
+              {stages.map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -77,7 +95,7 @@ export default function CreateIssueModal({
           {!isEpic && (
             <label>
               Epic
-              <select value={form.epic_id} onChange={set('epic_id')}>
+              <select value={form.epic_id} onChange={set('epic_id')} disabled={childOfEpic}>
                 <option value="">None</option>
                 {epics.map((ep) => (
                   <option key={ep.id} value={ep.id}>
@@ -112,9 +130,9 @@ export default function CreateIssueModal({
             Assignee
             <select value={form.assignee_id} onChange={set('assignee_id')}>
               <option value="">Unassigned</option>
-              {users.map((u) => (
+              {assignees.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.name}
+                  {u.id === user.id ? `${u.name} (me)` : u.name}
                 </option>
               ))}
             </select>
@@ -134,6 +152,11 @@ export default function CreateIssueModal({
             <input type="date" value={form.due_date} onChange={set('due_date')} />
           </label>
         </div>
+        {!assignsAnyone && (
+          <p className="muted small hint">
+            You can assign this to yourself or leave it unassigned. A Manager or Team Lead can assign it to someone else.
+          </p>
+        )}
         <div className="form-actions">
           <button type="button" className="btn btn-subtle" onClick={onClose}>
             Cancel

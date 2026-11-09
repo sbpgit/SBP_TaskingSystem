@@ -8,7 +8,7 @@ const BLANK = {
   phone: '',
   designation: '',
   department: '',
-  team_id: '',
+  team_ids: [],
   role: 'member',
   status: 'active',
   joined_on: '',
@@ -20,18 +20,23 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
   const [form, setForm] = useState(() => {
     const base = { ...BLANK };
     for (const k of Object.keys(BLANK)) if (initial?.[k] != null) base[k] = initial[k];
+    base.team_ids = (base.team_ids || []).map(String);
     return base;
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const isSuper = form.role === 'super_admin';
+  const setRole = (e) => setForm({ ...form, role: e.target.value });
+  const toggleTeam = (id) =>
+    setForm({ ...form, team_ids: form.team_ids.includes(id) ? form.team_ids.filter((t) => t !== id) : [...form.team_ids, id] });
 
   const submit = async (e) => {
     e.preventDefault();
     setSaving(true);
     setError('');
     const { password, ...rest } = form;
-    const payload = { ...rest, team_id: form.team_id ? Number(form.team_id) : null, joined_on: form.joined_on || null };
+    const payload = { ...rest, team_ids: isSuper ? [] : form.team_ids.map(Number), joined_on: form.joined_on || null };
     if (isCreate) payload.password = password;
     try {
       await onSubmit(payload);
@@ -85,17 +90,6 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
         </div>
         <div className="form-row">
           <label>
-            Team
-            <select value={form.team_id} onChange={set('team_id')}>
-              <option value="">No team</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
             Joining date
             <input type="date" value={form.joined_on} onChange={set('joined_on')} />
           </label>
@@ -105,7 +99,7 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
         <div className="role-options">
           {ROLES.map((r) => (
             <label key={r.value} className={`role-option ${form.role === r.value ? 'selected' : ''}`}>
-              <input type="radio" name="role" value={r.value} checked={form.role === r.value} onChange={set('role')} />
+              <input type="radio" name="role" value={r.value} checked={form.role === r.value} onChange={setRole} />
               <span>
                 <b>{r.label}</b>
                 <span className="muted small">{r.hint}</span>
@@ -113,6 +107,28 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
             </label>
           ))}
         </div>
+        {!isSuper ? (
+          <fieldset className="plain-fieldset">
+            <legend className="field-label">Clients</legend>
+            <div className="check-grid">
+              {teams.map((t) => (
+                <label key={t.id} className="check-item">
+                  <input type="checkbox" checked={form.team_ids.includes(String(t.id))} onChange={() => toggleTeam(String(t.id))} />
+                  {t.name}
+                </label>
+              ))}
+              {teams.length === 0 && <span className="muted small">No clients yet.</span>}
+            </div>
+            <span className="muted small hint">Pick every client this person works for. They see the projects of all selected clients.</span>
+          </fieldset>
+        ) : (
+          <label>
+            Client
+            <select value="" disabled>
+              <option value="">All clients (Super Admin)</option>
+            </select>
+          </label>
+        )}
         <div className="form-row">
           {isCreate ? (
             <label>

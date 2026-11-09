@@ -1,133 +1,149 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { useUsers } from '../hooks.js';
-import { Avatar, Modal } from '../components/Bits.jsx';
+import { Modal } from '../components/Bits.jsx';
 
-export function TeamFields({ form, setForm, users, autoFocus }) {
-  const leads = users.filter((u) => u.role === 'admin' || u.role === 'team_lead');
+// In the code a client is stored as a "team" (teams table, /api/teams).
+export function TeamFields({ form, setForm, autoFocus }) {
   return (
     <>
       <label>
-        Team name *
-        <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required autoFocus={autoFocus} />
+        Client name *
+        <input
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+          required
+          autoFocus={autoFocus}
+          placeholder="e.g. VCP, Ricola"
+        />
       </label>
       <label>
         Description
         <textarea rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
       </label>
-      <label>
-        Team lead
-        <select value={form.lead_id} onChange={(e) => setForm({ ...form, lead_id: e.target.value })}>
-          <option value="">No lead</option>
-          {leads.map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.name} {u.role === 'admin' ? '(Manager)' : ''}
-            </option>
-          ))}
-        </select>
-        <span className="muted small hint">
-          Only employees with the Team Lead or Manager role can lead a team. The lead is moved into this team.
-        </span>
-      </label>
     </>
   );
 }
 
-function CreateTeamModal({ users, onClose, onCreated }) {
-  const [form, setForm] = useState({ name: '', description: '', lead_id: '' });
+function CreateTeamModal({ onClose, onCreated }) {
+  const { isSuperAdmin } = useAuth();
+  const [form, setForm] = useState({ name: '', description: '' });
   const [error, setError] = useState('');
 
   const submit = async (e) => {
     e.preventDefault();
     setError('');
     try {
-      onCreated(
-        await api('/teams', { method: 'POST', body: { ...form, lead_id: form.lead_id ? Number(form.lead_id) : null } })
-      );
+      onCreated(await api('/teams', { method: 'POST', body: form }));
     } catch (err) {
       setError(err.message);
     }
   };
 
   return (
-    <Modal title="Create team" onClose={onClose}>
+    <Modal title="Create client" onClose={onClose}>
       <form className="form" onSubmit={submit}>
         {error && <div className="alert">{error}</div>}
-        <TeamFields form={form} setForm={setForm} users={users} autoFocus />
+        <TeamFields form={form} setForm={setForm} autoFocus />
+        <p className="muted small">
+          {isSuperAdmin
+            ? 'After creating the client, add its Managers, Team Leads and Team Members.'
+            : 'You will be the Manager of this client. After creating it, add its Team Leads and Team Members.'}
+        </p>
         <div className="form-actions">
           <button type="button" className="btn btn-subtle" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn-primary">Create team</button>
+          <button className="btn btn-primary">Create client</button>
         </div>
       </form>
     </Modal>
   );
 }
 
+// Super Admins see every client. Managers see their clients and can create new ones. Everyone else sees their
+// clients, or goes straight to their only client.
 export default function Teams() {
-  const { isAdmin } = useAuth();
-  const users = useUsers();
+  const { user, isSuperAdmin, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [teams, setTeams] = useState(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  const mine = user.teams || [];
+  const canCreate = isSuperAdmin || user.role === 'manager';
+  const showList = canCreate || mine.length > 1;
 
   useEffect(() => {
-    api('/teams').then(setTeams).catch((e) => setError(e.message));
-  }, []);
+    if (showList) api('/teams').then(setTeams).catch((e) => setError(e.message));
+  }, [showList, mine.length]);
+
+  const onCreated = async (t) => {
+    await refreshUser().catch(() => {}); // a Manager now belongs to the new client
+    navigate(`/clients/${t.id}`);
+  };
+
+  if (!showList && mine.length === 1) return <Navigate to={`/clients/${mine[0].id}`} replace />;
+  if (!showList) {
+    return (
+      <div className="page">
+        <h1>My client</h1>
+        <div className="empty">You are not assigned to a client yet. Ask a Super Admin or your Manager to add you.</div>
+      </div>
+    );
+  }
 
   return (
     <div className="page">
       <div className="page-header">
-        <h1>Teams</h1>
-        {isAdmin && (
+        <h1>{isSuperAdmin ? 'Clients' : 'My clients'}</h1>
+        {canCreate && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            Create team
+            Create client
           </button>
         )}
       </div>
+      <p className="muted">Each client has its own Managers, Team Leads, Team Members and projects. People only see the clients they belong to.</p>
       {error && <div className="alert">{error}</div>}
       {!teams ? (
         <p className="muted">Loading…</p>
       ) : teams.length === 0 ? (
         <div className="empty">
-          <p>No teams yet.</p>
-          {isAdmin && (
+          <p>{isSuperAdmin ? 'No clients yet.' : 'You are not managing any client yet.'}</p>
+          {canCreate && (
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
-              Create your first team
+              Create your first client
             </button>
           )}
         </div>
       ) : (
         <div className="team-grid">
           {teams.map((t) => (
-            <Link key={t.id} to={`/teams/${t.id}`} className="team-card">
+            <Link key={t.id} to={`/clients/${t.id}`} className="team-card">
               <div className="team-card-head">
                 <span className="project-badge">{t.name.slice(0, 2).toUpperCase()}</span>
                 <div>
                   <div className="team-name">{t.name}</div>
-                  <div className="muted small">
-                    {t.member_count} member{t.member_count === 1 ? '' : 's'}
+                  <div className="team-stats">
+                    <span>
+                      {t.project_count} project{t.project_count === 1 ? '' : 's'}
+                    </span>
+                    <span>
+                      {t.member_count} {t.member_count === 1 ? 'person' : 'people'}
+                    </span>
                   </div>
                 </div>
               </div>
               {t.description && <p className="team-desc muted">{t.description}</p>}
               <div className="team-lead">
-                <span className="muted small">Lead</span>
-                <span className="inline-user">
-                  <Avatar name={t.lead_name} size={22} /> {t.lead_name || <span className="muted">Not assigned</span>}
-                </span>
+                <span className="muted small">Manager{t.manager_names?.includes(',') ? 's' : ''}</span>
+                <span className="small">{t.manager_names || <span className="muted">Not assigned</span>}</span>
               </div>
             </Link>
           ))}
         </div>
       )}
-      {creating && (
-        <CreateTeamModal users={users} onClose={() => setCreating(false)} onCreated={(t) => navigate(`/teams/${t.id}`)} />
-      )}
+      {creating && <CreateTeamModal onClose={() => setCreating(false)} onCreated={onCreated} />}
     </div>
   );
 }

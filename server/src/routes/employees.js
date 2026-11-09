@@ -1,28 +1,35 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { getPool, defaultEmployeeCode } = require('../db');
-const { requireAdmin } = require('../middleware/auth');
+const { getPool, defaultEmployeeCode, fixProjectLeads, setUserTeams } = require('../db');
+const { isDone } = require('../stages');
+const { requireSuperAdmin, isSuperAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
-const ROLES = ['admin', 'team_lead', 'member'];
+const ROLES = ['super_admin', 'manager', 'team_lead', 'member'];
 const STATUSES = ['active', 'inactive'];
-const LEAD_ROLES = ['admin', 'team_lead'];
 
+// team_ids / team_name list the employee's clients (Managers can have several).
 const EMPLOYEE_SELECT = `
   SELECT u.id, u.employee_code, u.name, u.email, u.phone, u.designation, u.department,
-         u.role, u.status, u.joined_on, u.team_id, t.name AS team_name, u.created_at,
-         (SELECT COUNT(*) FROM issues i WHERE i.assignee_id = u.id AND i.status <> 'done') AS open_issues,
-         (SELECT GROUP_CONCAT(lt.name ORDER BY lt.name SEPARATOR ', ') FROM teams lt WHERE lt.lead_id = u.id) AS leads_teams
-  FROM users u
-  LEFT JOIN teams t ON t.id = u.team_id`;
+         u.role, u.status, u.joined_on, u.created_at,
+         (SELECT GROUP_CONCAT(t.id ORDER BY t.name) FROM team_members tm JOIN teams t ON t.id = tm.team_id
+            WHERE tm.user_id = u.id) AS team_ids,
+         (SELECT GROUP_CONCAT(t.name ORDER BY t.name SEPARATOR ', ') FROM team_members tm JOIN teams t ON t.id = tm.team_id
+            WHERE tm.user_id = u.id) AS team_name,
+         (SELECT COUNT(*) FROM issues i WHERE i.assignee_id = u.id AND NOT ${isDone('i')}) AS open_issues,
+         (SELECT GROUP_CONCAT(lp.project_key ORDER BY lp.project_key SEPARATOR ', ') FROM projects lp WHERE lp.lead_id = u.id) AS leads_projects
+  FROM users u`;
+
+const shape = (row) => row && { ...row, team_ids: row.team_ids ? String(row.team_ids).split(',').map(Number) : [] };
 
 async function fetchEmployee(db, id) {
   const [rows] = await db.query(`${EMPLOYEE_SELECT} WHERE u.id = ?`, [id]);
-  return rows[0] || null;
+  return shape(rows[0]) || null;
 }
 
-// Validates and normalises employee fields. Returns { errors, fields }.
+// Validates and normalises employee fields. Returns { errors, fields, teamIds }.
+// teamIds is undefined when the request does not change the employee's clients.
 function parseEmployee(body, { partial }) {
   const errors = [];
   const fields = {};
@@ -50,7 +57,9 @@ function parseEmployee(body, { partial }) {
   text('phone', 'Phone', 30);
   text('designation', 'Designation', 100);
   text('department', 'Department', 100);
-  if (has('team_id')) fields.team_id = body.team_id ? Number(body.team_id) : null;
+  let teamIds;
+  if (has('team_ids')) teamIds = [...new Set((Array.isArray(body.team_ids) ? body.team_ids : []).map(Number).filter(Boolean))];
+  else if (has('team_id')) teamIds = body.team_id ? [Number(body.team_id)] : [];
   if (has('role')) {
     if (!ROLES.includes(body.role)) errors.push('Invalid role');
     fields.role = body.role;
@@ -64,7 +73,17 @@ function parseEmployee(body, { partial }) {
     if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) errors.push('Invalid joining date');
     fields.joined_on = v;
   }
-  return { errors, fields };
+  return { errors, fields, teamIds };
+}
+
+// Super Admins have no client; everyone else can work for one or several clients.
+async function checkTeams(db, role, teamIds) {
+  if (role === 'super_admin') return null;
+  if (teamIds.length) {
+    const [rows] = await db.query('SELECT id FROM teams WHERE id IN (?)', [teamIds]);
+    if (rows.length !== teamIds.length) return 'Client not found';
+  }
+  return null;
 }
 
 function duplicateMessage(err) {
@@ -74,21 +93,26 @@ function duplicateMessage(err) {
   return 'Duplicate value';
 }
 
-async function teamExists(db, teamId) {
-  const [rows] = await db.query('SELECT id FROM teams WHERE id = ?', [teamId]);
-  return rows.length > 0;
-}
-
 router.get('/', async (req, res) => {
-  const { search, team_id, role, status } = req.query;
+  const { search, role, status } = req.query;
   const where = [];
   const values = [];
+  // Everyone except Super Admins only sees the people in their own clients.
+  if (!isSuperAdmin(req.user)) {
+    if (!req.user.team_ids.length) return res.json([]);
+    where.push('EXISTS (SELECT 1 FROM team_members v WHERE v.user_id = u.id AND v.team_id IN (?))');
+    values.push(req.user.team_ids);
+  }
   if (search) {
     where.push('(u.name LIKE ? OR u.email LIKE ? OR u.employee_code LIKE ? OR u.designation LIKE ? OR u.department LIKE ?)');
     values.push(...Array(5).fill(`%${search}%`));
   }
-  if (team_id === 'none') where.push('u.team_id IS NULL');
-  else if (team_id) { where.push('u.team_id = ?'); values.push(team_id); }
+  const teamId = req.query.team_id;
+  if (teamId === 'none') where.push('NOT EXISTS (SELECT 1 FROM team_members f WHERE f.user_id = u.id)');
+  else if (teamId) {
+    where.push('EXISTS (SELECT 1 FROM team_members f WHERE f.user_id = u.id AND f.team_id = ?)');
+    values.push(teamId);
+  }
   if (role) { where.push('u.role = ?'); values.push(role); }
   if (status) { where.push('u.status = ?'); values.push(status); }
 
@@ -97,25 +121,30 @@ router.get('/', async (req, res) => {
      ORDER BY FIELD(u.status, 'active', 'inactive'), u.name`,
     values
   );
-  res.json(rows);
+  res.json(rows.map(shape));
 });
 
 router.get('/:id', async (req, res) => {
   const emp = await fetchEmployee(getPool(), req.params.id);
   if (!emp) return res.status(404).json({ error: 'Employee not found' });
+  const visible =
+    isSuperAdmin(req.user) || emp.id === req.user.id || emp.team_ids.some((t) => req.user.team_ids.includes(t));
+  if (!visible) return res.status(403).json({ error: 'You can only view employees in your own clients' });
   res.json(emp);
 });
 
-router.post('/', requireAdmin, async (req, res) => {
+router.post('/', requireSuperAdmin, async (req, res) => {
   const body = req.body || {};
-  const { errors, fields } = parseEmployee(body, { partial: false });
+  const { errors, fields, teamIds: requested } = parseEmployee(body, { partial: false });
   if (!body.password || String(body.password).length < 6) errors.push('Initial password must be at least 6 characters');
   if (errors.length) return res.status(400).json({ error: errors.join(', ') });
 
   const db = getPool();
-  if (fields.team_id && !(await teamExists(db, fields.team_id))) return res.status(400).json({ error: 'Team not found' });
-
   fields.role = fields.role || 'member';
+  const teamIds = fields.role === 'super_admin' ? [] : requested || [];
+  const teamError = await checkTeams(db, fields.role, teamIds);
+  if (teamError) return res.status(400).json({ error: teamError });
+
   fields.status = fields.status || 'active';
   fields.password_hash = await bcrypt.hash(String(body.password), 10);
 
@@ -135,11 +164,12 @@ router.post('/', requireAdmin, async (req, res) => {
     if (msg) return res.status(409).json({ error: msg });
     throw err;
   }
+  await setUserTeams(db, id, teamIds);
   res.status(201).json(await fetchEmployee(db, id));
 });
 
-router.patch('/:id', requireAdmin, async (req, res) => {
-  const { errors, fields } = parseEmployee(req.body || {}, { partial: true });
+router.patch('/:id', requireSuperAdmin, async (req, res) => {
+  const { errors, fields, teamIds: requested } = parseEmployee(req.body || {}, { partial: true });
   if (errors.length) return res.status(400).json({ error: errors.join(', ') });
 
   const db = getPool();
@@ -150,14 +180,19 @@ router.patch('/:id', requireAdmin, async (req, res) => {
   if (id === req.user.id && fields.status === 'inactive') {
     return res.status(400).json({ error: 'You cannot deactivate your own account' });
   }
-  const losesManager =
-    current.role === 'admin' && current.status === 'active' &&
-    ((fields.role && fields.role !== 'admin') || fields.status === 'inactive');
-  if (losesManager) {
-    const [[{ n }]] = await db.query("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND status = 'active'");
-    if (n <= 1) return res.status(400).json({ error: 'There must be at least one active Manager' });
+  const losesSuperAdmin =
+    current.role === 'super_admin' && current.status === 'active' &&
+    ((fields.role && fields.role !== 'super_admin') || fields.status === 'inactive');
+  if (losesSuperAdmin) {
+    const [[{ n }]] = await db.query("SELECT COUNT(*) AS n FROM users WHERE role = 'super_admin' AND status = 'active'");
+    if (n <= 1) return res.status(400).json({ error: 'There must be at least one active Super Admin' });
   }
-  if (fields.team_id && !(await teamExists(db, fields.team_id))) return res.status(400).json({ error: 'Team not found' });
+
+  const role = fields.role ?? current.role;
+  let teamIds = requested ?? current.team_ids;
+  if (role === 'super_admin') teamIds = []; // Super Admins work across all clients
+  const teamError = await checkTeams(db, role, teamIds);
+  if (teamError) return res.status(400).json({ error: teamError });
 
   const cols = Object.keys(fields);
   if (cols.length) {
@@ -169,18 +204,15 @@ router.patch('/:id', requireAdmin, async (req, res) => {
       throw err;
     }
   }
+  if (requested !== undefined || role === 'super_admin') await setUserTeams(db, id, teamIds);
 
-  // Keep team leadership consistent: a lead must hold a lead role, be active, and belong to the team they lead.
-  const updated = await fetchEmployee(db, id);
-  if (!LEAD_ROLES.includes(updated.role) || updated.status !== 'active') {
-    await db.query('UPDATE teams SET lead_id = NULL WHERE lead_id = ?', [id]);
-  } else if (fields.team_id !== undefined) {
-    await db.query('UPDATE teams SET lead_id = NULL WHERE lead_id = ? AND id <> ?', [id, updated.team_id || 0]);
-  }
+  // A project lead must stay an active Team Lead/Manager of that project's client.
+  await fixProjectLeads(db, [id]);
   res.json(await fetchEmployee(db, id));
 });
 
-router.post('/:id/password', requireAdmin, async (req, res) => {
+// Super Admins can set a new password for any employee (e.g. when someone forgot theirs).
+router.post('/:id/password', requireSuperAdmin, async (req, res) => {
   const password = String(req.body?.password || '');
   if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
   const hash = await bcrypt.hash(password, 10);

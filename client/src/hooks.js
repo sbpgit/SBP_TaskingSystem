@@ -29,12 +29,25 @@ export function useEpics(projectId, version = 0) {
   return epics;
 }
 
-export function useUsers() {
+// Active people of one client (assignee / lead pickers). Returns [] until a client id is known.
+export function useUsers(teamId) {
   const [users, setUsers] = useState([]);
   useEffect(() => {
-    api('/users').then(setUsers).catch(() => setUsers([]));
-  }, []);
+    if (!teamId) {
+      setUsers([]);
+      return;
+    }
+    api(`/users?team_id=${teamId}`).then(setUsers).catch(() => setUsers([]));
+  }, [teamId]);
   return users;
+}
+
+export function useTeams() {
+  const [teams, setTeams] = useState([]);
+  useEffect(() => {
+    api('/teams').then(setTeams).catch(() => setTeams([]));
+  }, []);
+  return teams;
 }
 
 export function formatDate(value) {

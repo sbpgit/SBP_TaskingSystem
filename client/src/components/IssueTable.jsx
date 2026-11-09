@@ -1,4 +1,3 @@
-import { statusLabel } from '../constants.js';
 import { formatDate } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, PriorityIcon, StatusPill, TypeIcon } from './Bits.jsx';
 
@@ -25,7 +24,7 @@ export default function IssueTable({ issues, onSelect, showProject }) {
             <td>
               <TypeIcon type={i.type} />
             </td>
-            <td className={`card-key ${i.status === 'done' ? 'done' : ''}`}>{i.key}</td>
+            <td className={`card-key ${i.status_category === 'done' ? 'done' : ''}`}>{i.key}</td>
             <td>
               {i.title}
               {i.type === 'epic' && i.child_count > 0 && (
@@ -37,7 +36,7 @@ export default function IssueTable({ issues, onSelect, showProject }) {
             </td>
             {showProject && <td>{i.key.split('-')[0]}</td>}
             <td>
-              <StatusPill status={i.status} label={statusLabel(i.status)} />
+              <StatusPill category={i.status_category} label={i.status_name || i.status} />
             </td>
             <td>
               <PriorityIcon priority={i.priority} withLabel />

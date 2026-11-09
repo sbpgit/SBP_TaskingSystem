@@ -3,11 +3,12 @@ import { useAuth } from './AuthContext.jsx';
 import Layout from './components/Layout.jsx';
 import Login from './pages/Login.jsx';
 import Register from './pages/Register.jsx';
+import ForgotPassword from './pages/ForgotPassword.jsx';
 import Projects from './pages/Projects.jsx';
 import Board from './pages/Board.jsx';
 import Backlog from './pages/Backlog.jsx';
 import Epics from './pages/Epics.jsx';
-import MyIssues from './pages/MyIssues.jsx';
+import MyTasks from './pages/MyIssues.jsx';
 import ProjectSettings from './pages/ProjectSettings.jsx';
 import Employees from './pages/Employees.jsx';
 import EmployeeDetail from './pages/EmployeeDetail.jsx';
@@ -27,6 +28,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/register" element={user ? <Navigate to="/" replace /> : <Register />} />
+      <Route path="/forgot-password" element={user ? <Navigate to="/" replace /> : <ForgotPassword />} />
       <Route
         element={
           <Protected>
@@ -34,13 +36,17 @@ export default function App() {
           </Protected>
         }
       >
-        <Route path="/" element={<Projects />} />
-        <Route path="/my-issues" element={<MyIssues />} />
+        {/* Everyone lands on Clients after login: Super Admins see all clients, Managers of several clients
+            see theirs, everyone else goes straight to their own client. */}
+        <Route path="/" element={<Navigate to="/clients" replace />} />
+        <Route path="/projects" element={<Projects />} />
+        <Route path="/my-tasks" element={<MyTasks />} />
+        <Route path="/my-issues" element={<Navigate to="/my-tasks" replace />} />
         <Route path="/employees" element={<Employees />} />
         <Route path="/employees/:employeeId" element={<EmployeeDetail />} />
-        <Route path="/teams" element={<Teams />} />
-        <Route path="/teams/:teamId" element={<TeamDetail />} />
-        <Route path="/team" element={<Navigate to="/employees" replace />} />
+        <Route path="/clients" element={<Teams />} />
+        <Route path="/clients/:teamId" element={<TeamDetail />} />
+        <Route path="/teams" element={<Navigate to="/clients" replace />} />
         <Route path="/projects/:projectId/board" element={<Board />} />
         <Route path="/projects/:projectId/backlog" element={<Backlog />} />
         <Route path="/projects/:projectId/epics" element={<Epics />} />

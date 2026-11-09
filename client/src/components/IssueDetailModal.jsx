@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { PRIORITIES, STATUSES, TYPES, statusLabel } from '../constants.js';
-import { formatDate, formatDateTime, useEpics } from '../hooks.js';
+import { PRIORITIES, TYPES } from '../constants.js';
+import { formatDate, formatDateTime, useEpics, useUsers } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, Modal, PriorityIcon, StatusPill, TypeIcon } from './Bits.jsx';
 import CreateIssueModal from './CreateIssueModal.jsx';
 
-export default function IssueDetailModal({ issueId, users, onClose, onChanged, onDeleted }) {
+export default function IssueDetailModal({ issueId, onClose, onChanged, onDeleted }) {
   const { user } = useAuth();
   // The modal can navigate between an epic and its child issues; `history` powers the Back button.
   const [currentId, setCurrentId] = useState(issueId);
@@ -21,6 +21,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
   const [creatingChild, setCreatingChild] = useState(false);
   const [epicsVersion, setEpicsVersion] = useState(0);
   const epics = useEpics(issue?.project_id, epicsVersion);
+  const users = useUsers(issue?.project_team_id); // assignees come from the project's client
 
   const reload = useCallback(() => {
     return api(`/issues/${currentId}`)
@@ -127,11 +128,11 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
   };
 
   const canEdit = !!issue?.can_edit;
-  const canManage = !!issue?.can_manage; // Manager, or Team Lead of this project
+  const canManage = !!issue?.can_manage; // Manager, or Team Lead of this project / epic
   const isEpic = issue?.type === 'epic';
 
   const remove = async () => {
-    const extra = isEpic && issue.child_count ? ` Its ${issue.child_count} child issue(s) will be kept but unlinked.` : '';
+    const extra = isEpic && issue.child_count ? ` Its ${issue.child_count} child task(s) will be kept but unlinked.` : '';
     if (!window.confirm(`Delete ${issue.key}? This cannot be undone.${extra}`)) return;
     try {
       await api(`/issues/${currentId}`, { method: 'DELETE' });
@@ -174,7 +175,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
       {error && <div className="alert">{error}</div>}
       {issue && !canEdit && (
         <div className="alert alert-info">
-          🔒 View only — only a Manager, the project's Team Lead or the assigned employee can edit this issue. You can still comment.
+          🔒 View only — only the assignee, the person who created it, the Team Lead of this project or epic, or a Manager can edit this task. You can still comment.
         </div>
       )}
       {issue && (
@@ -217,14 +218,16 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
             {isEpic && (
               <section className="child-issues">
                 <div className="child-head">
-                  <h4>Child issues ({issue.children.length})</h4>
-                  {canManage && (
+                  <h4>Child tasks ({issue.children.length})</h4>
+                  {(canManage || issue.can_create_child) && (
                     <div className="child-actions">
-                      <button className="btn btn-subtle small" onClick={showLinkPicker}>
-                        Add existing
-                      </button>
+                      {canManage && (
+                        <button className="btn btn-subtle small" onClick={showLinkPicker}>
+                          Add existing
+                        </button>
+                      )}
                       <button className="btn btn-subtle small" onClick={() => setCreatingChild(true)}>
-                        + Create child issue
+                        + Create task in this epic
                       </button>
                     </div>
                   )}
@@ -238,7 +241,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
                       defaultValue=""
                       onChange={(e) => e.target.value && setChildEpic(Number(e.target.value), issue.id)}
                     >
-                      <option value="">Select an issue to add to this epic…</option>
+                      <option value="">Select a task to add to this epic…</option>
                       {linkCandidates.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.key} · {c.title}
@@ -253,17 +256,17 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
                 )}
 
                 {issue.children.length === 0 ? (
-                  <p className="muted small">No issues in this epic yet.</p>
+                  <p className="muted small">No tasks in this epic yet.</p>
                 ) : (
                   <ul className="child-list">
                     {issue.children.map((c) => (
                       <li key={c.id} onClick={() => openIssue(c.id)}>
                         <TypeIcon type={c.type} />
-                        <span className={`card-key ${c.status === 'done' ? 'done' : ''}`}>{c.key}</span>
+                        <span className={`card-key ${c.status_category === 'done' ? 'done' : ''}`}>{c.key}</span>
                         <span className="child-title">{c.title}</span>
                         <PriorityIcon priority={c.priority} />
                         <Avatar name={c.assignee_name} size={22} />
-                        <StatusPill status={c.status} label={statusLabel(c.status)} />
+                        <StatusPill category={c.status_category} label={c.status_name || c.status} />
                         {c.can_edit && (
                           <button
                             className="icon-btn small"
@@ -303,7 +306,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
                     <div className="comment-head">
                       <b>{c.user_name || 'Deleted user'}</b>
                       <span className="muted small">{formatDateTime(c.created_at)}</span>
-                      {c.user_id === user.id && (
+                      {(c.user_id === user.id || issue.can_moderate) && (
                         <button className="link-btn small" onClick={() => deleteComment(c.id)}>
                           Delete
                         </button>
@@ -318,14 +321,14 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
 
           <div className="issue-side">
             <select
-              className={`status-select status-${issue.status}`}
+              className={`status-select status-${issue.status_category || 'todo'}`}
               value={issue.status}
               disabled={!canEdit}
               onChange={(e) => update({ status: e.target.value })}
             >
-              {STATUSES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
+              {(issue.stages || []).map((s) => (
+                <option key={s.key} value={s.key}>
+                  {s.name}
                 </option>
               ))}
             </select>
@@ -337,7 +340,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
                 <select
                   value={issue.assignee_id || ''}
                   disabled={!canManage}
-                  title={canManage ? '' : 'Only a Manager or the project lead can assign issues'}
+                  title={canManage ? '' : 'Only a Manager or the Team Lead of this project/epic can assign issues'}
                   onChange={(e) => update({ assignee_id: e.target.value ? Number(e.target.value) : null })}
                 >
                   <option value="">Unassigned</option>
@@ -356,7 +359,15 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
               <label>
                 Type
                 <select value={issue.type} disabled={!canEdit} onChange={(e) => update({ type: e.target.value })}>
-                  {TYPES.map((t) => (
+                  {TYPES.filter(
+                    (t) =>
+                      issue.can_change_structure ||
+                      (issue.type === 'epic'
+                        ? t.value === 'epic'
+                        : t.value !== 'epic' &&
+                          // Team Members can switch only between Task and Bug (an existing story keeps showing).
+                          (canManage || user.role !== 'member' || t.value !== 'story' || issue.type === 'story'))
+                  ).map((t) => (
                     <option key={t.value} value={t.value}>
                       {t.label}
                     </option>
@@ -413,7 +424,7 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
             </div>
             {canManage && (
               <button className="btn btn-danger-subtle" onClick={remove}>
-                Delete {isEpic ? 'epic' : 'issue'}
+                Delete {isEpic ? 'epic' : 'task'}
               </button>
             )}
           </div>
@@ -426,6 +437,8 @@ export default function IssueDetailModal({ issueId, users, onClose, onChanged, o
           users={users}
           defaultType="story"
           defaultEpicId={issue.id}
+          canManage={canManage}
+          childOfEpic
           onClose={() => setCreatingChild(false)}
           onCreated={(child) => {
             setCreatingChild(false);

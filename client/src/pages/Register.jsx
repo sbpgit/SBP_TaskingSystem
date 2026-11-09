@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import Brand from '../components/Brand.jsx';
 
-// One-time setup: creates the first Manager account. Afterwards Managers add employees.
+// One-time setup: creates the first Super Admin account. Afterwards Super Admins add employees.
 export default function Register() {
   const { register } = useAuth();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
@@ -39,7 +39,7 @@ export default function Register() {
         <div className="auth-card form">
           <Brand stacked />
           <h2>Sign-up is closed</h2>
-          <p className="center muted">Employee accounts are created by a Manager. Ask your Manager for your login details.</p>
+          <p className="center muted">Employee accounts are created by a Super Admin. Ask them for your login details.</p>
           <Link to="/login" className="btn btn-primary btn-block center">
             Back to log in
           </Link>
@@ -52,8 +52,8 @@ export default function Register() {
     <div className="auth-page">
       <form className="auth-card form" onSubmit={submit}>
         <Brand stacked />
-        <h2>Create the Manager account</h2>
-        <p className="center muted small">This first account manages employees, teams, projects and issues.</p>
+        <h2>Create the Super Admin account</h2>
+        <p className="center muted small">This first account has full access: clients, employees, projects and tasks.</p>
         {error && <div className="alert">{error}</div>}
         <label>
           Full name

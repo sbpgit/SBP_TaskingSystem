@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { ROLES } from '../constants.js';
+import { ROLES, TEAM_ROLES } from '../constants.js';
 import { Avatar, EmployeeStatus, Modal, RoleBadge } from '../components/Bits.jsx';
 import EmployeeForm from '../components/EmployeeForm.jsx';
 
 const EMPTY = { search: '', team_id: '', role: '', status: 'active' };
 
 export default function Employees() {
-  const { isAdmin } = useAuth();
+  const { user, isSuperAdmin } = useAuth();
   const navigate = useNavigate();
   const [filters, setFilters] = useState(EMPTY);
   const [employees, setEmployees] = useState(null);
@@ -37,13 +37,13 @@ export default function Employees() {
   }, [load]);
 
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
-  const counts = ROLES.map((r) => ({ ...r, n: (employees || []).filter((e) => e.role === r.value).length }));
+  const counts = (isSuperAdmin ? ROLES : TEAM_ROLES).map((r) => ({ ...r, n: (employees || []).filter((e) => e.role === r.value).length }));
 
   return (
     <div className="page">
       <div className="page-header">
-        <h1>Employees</h1>
-        {isAdmin && (
+        <h1>{isSuperAdmin ? 'Employees' : (user.teams || []).length === 1 ? `People in ${user.teams[0].name}` : 'People in my clients'}</h1>
+        {isSuperAdmin && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             Add employee
           </button>
@@ -67,18 +67,20 @@ export default function Employees() {
 
       <div className="toolbar">
         <input className="search" placeholder="Search name, email, ID…" value={filters.search} onChange={set('search')} />
-        <select value={filters.team_id} onChange={set('team_id')}>
-          <option value="">All teams</option>
-          <option value="none">No team</option>
-          {teams.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+        {isSuperAdmin && (
+          <select value={filters.team_id} onChange={set('team_id')}>
+            <option value="">All clients</option>
+            <option value="none">No client</option>
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        )}
         <select value={filters.role} onChange={set('role')}>
           <option value="">All roles</option>
-          {ROLES.map((r) => (
+          {(isSuperAdmin ? ROLES : TEAM_ROLES).map((r) => (
             <option key={r.value} value={r.value}>
               {r.label}
             </option>
@@ -109,10 +111,10 @@ export default function Employees() {
               <th>Name</th>
               <th>Designation</th>
               <th>Department</th>
-              <th>Team</th>
+              <th>Client</th>
               <th>Role</th>
               <th>Status</th>
-              <th>Open issues</th>
+              <th>Open tasks</th>
             </tr>
           </thead>
           <tbody>
@@ -131,8 +133,8 @@ export default function Employees() {
                 <td>{e.designation || <span className="muted">—</span>}</td>
                 <td>{e.department || <span className="muted">—</span>}</td>
                 <td>
-                  {e.team_name || <span className="muted">—</span>}
-                  {e.leads_teams && <div className="muted small">Leads {e.leads_teams}</div>}
+                  {e.role === 'super_admin' ? <span className="muted">All clients</span> : e.team_name || <span className="muted">—</span>}
+                  {e.leads_projects && <div className="muted small">Leads {e.leads_projects}</div>}
                 </td>
                 <td>
                   <RoleBadge role={e.role} />

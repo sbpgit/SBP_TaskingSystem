@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { PRIORITIES, STATUSES, TYPES } from '../constants.js';
+import { PRIORITIES, TYPES } from '../constants.js';
 import { useEpics, useProject, useUsers } from '../hooks.js';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
@@ -12,7 +12,7 @@ const EMPTY = { search: '', status: '', type: '', priority: '', assignee: '', ep
 export default function Backlog() {
   const { projectId } = useParams();
   const { project } = useProject(projectId);
-  const users = useUsers();
+  const users = useUsers(project?.team_id);
   const [epicsVersion, setEpicsVersion] = useState(0);
   const epics = useEpics(projectId, epicsVersion);
   const [filters, setFilters] = useState(EMPTY);
@@ -40,22 +40,22 @@ export default function Backlog() {
 
   return (
     <div className="page">
-      <div className="breadcrumbs muted small">Projects / {project?.name}</div>
+      <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
       <div className="page-header">
         <h1>Backlog</h1>
-        {project?.can_manage && (
+        {project?.can_create_issues && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
-            Create issue
+            Create task
           </button>
         )}
       </div>
       <div className="toolbar">
         <input className="search" placeholder="Search by key or text" value={filters.search} onChange={set('search')} />
         <select value={filters.status} onChange={set('status')}>
-          <option value="">All statuses</option>
-          {STATUSES.map((s) => (
-            <option key={s.value} value={s.value}>
-              {s.label}
+          <option value="">All stages</option>
+          {(project?.stages || []).map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.name}
             </option>
           ))}
         </select>
@@ -104,10 +104,10 @@ export default function Backlog() {
       {!issues ? (
         <p className="muted">Loading…</p>
       ) : issues.length === 0 ? (
-        <div className="empty">No issues match.</div>
+        <div className="empty">No tasks match.</div>
       ) : (
         <>
-          <p className="muted small">{issues.length} issue(s)</p>
+          <p className="muted small">{issues.length} task{issues.length === 1 ? '' : 's'}</p>
           <IssueTable issues={issues} onSelect={(i) => setSelected(i.id)} />
         </>
       )}
@@ -116,6 +116,7 @@ export default function Backlog() {
         <CreateIssueModal
           projectId={projectId}
           users={users}
+          canManage={!!project?.can_manage_issues}
           onClose={() => setCreating(false)}
           onCreated={() => {
             setCreating(false);
@@ -127,7 +128,6 @@ export default function Backlog() {
       {selected && (
         <IssueDetailModal
           issueId={selected}
-          users={users}
           onClose={() => {
             setSelected(null);
             setEpicsVersion((v) => v + 1);

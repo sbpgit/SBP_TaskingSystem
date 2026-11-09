@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { STATUSES, TYPES } from '../constants.js';
+import { TYPES } from '../constants.js';
 import { useProject, useUsers } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, PriorityIcon, TypeIcon } from '../components/Bits.jsx';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
@@ -10,10 +10,12 @@ import IssueDetailModal from '../components/IssueDetailModal.jsx';
 
 export default function Board() {
   const { projectId } = useParams();
-  const { user, isAdmin } = useAuth();
+  const { user } = useAuth();
   const { project } = useProject(projectId);
-  const canManage = !!project?.can_manage;
-  const users = useUsers();
+  const canManage = !!project?.can_manage_issues; // Manager / Super Admin, or the project's Team Lead
+  const canCreate = !!project?.can_create_issues; // everyone in the client (tasks, bugs, stories)
+  const users = useUsers(project?.team_id);
+  const stages = project?.stages || []; // this project's own stages, in board order
   const [issues, setIssues] = useState([]);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -96,20 +98,24 @@ export default function Board() {
 
   return (
     <div className="page board-page">
-      <div className="breadcrumbs muted small">Projects / {project?.name}</div>
+      <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
       <div className="page-header">
         <h1>{project?.key} board</h1>
-        {canManage && (
-          <button className="btn btn-primary" onClick={() => setCreatingIn('todo')}>
-            Create issue
+        {canCreate && (
+          <button className="btn btn-primary" onClick={() => setCreatingIn(stages[0]?.key)}>
+            Create task
           </button>
         )}
       </div>
       {project && !canManage && (
-        <p className="muted small">You can move and edit only the issues assigned to you. Other issues are read-only (🔒).</p>
+        <p className="access-note">
+          {user.role === 'team_lead'
+            ? 'You can create tasks, edit the ones assigned to you or created by you, and manage epics assigned to you with their child tasks. Everything else is read-only (🔒).'
+            : 'You can create tasks and bugs, and move and edit the ones assigned to you or created by you. Everything else is read-only (🔒).'}
+        </p>
       )}
-      {canManage && !isAdmin && (
-        <p className="muted small">You lead this project, so you can create, edit, assign and delete all of its issues.</p>
+      {canManage && !project.can_manage && (
+        <p className="access-note">You lead this project, so you can create, edit, assign and delete all of its epics and tasks.</p>
       )}
 
       <div className="toolbar">
@@ -166,27 +172,33 @@ export default function Board() {
 
       {error && <div className="alert">{error}</div>}
 
+      {project?.can_manage && (
+        <p className="muted small">
+          {stages.length} stages · <Link to={`/projects/${projectId}/settings#stages`}>Edit stages</Link>
+        </p>
+      )}
       <div className="board">
-        {STATUSES.map((s) => {
-          const items = column(s.value);
+        {stages.map((s) => {
+          const items = column(s.key);
           return (
             <div
-              key={s.value}
-              className={`column ${dropTarget?.status === s.value ? 'drop-active' : ''}`}
+              key={s.key}
+              className={`column ${dropTarget?.status === s.key ? 'drop-active' : ''}`}
               onDragOver={(e) => {
                 e.preventDefault();
                 if (e.target === e.currentTarget || e.target.classList.contains('column-cards')) {
                   const count = items.filter((i) => i.id !== dragId).length;
-                  if (dropTarget?.status !== s.value || dropTarget?.index !== count) setDropTarget({ status: s.value, index: count });
+                  if (dropTarget?.status !== s.key || dropTarget?.index !== count) setDropTarget({ status: s.key, index: count });
                 }
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                onDrop(s.value);
+                onDrop(s.key);
               }}
             >
               <div className="column-header">
-                {s.label} <span className="count">{items.length}</span>
+                <span className={`stage-dot stage-${s.category}`} />
+                {s.name} <span className="count">{items.length}</span>
               </div>
               <div className="column-cards">
                 {items.map((issue, index) => (
@@ -194,7 +206,7 @@ export default function Board() {
                     key={issue.id}
                     data-id={issue.id}
                     className={`card ${dragId === issue.id ? 'dragging' : ''} ${
-                      dropTarget?.status === s.value &&
+                      dropTarget?.status === s.key &&
                       items.filter((i) => i.id !== dragId)[dropTarget.index]?.id === issue.id
                         ? 'drop-before'
                         : ''
@@ -209,7 +221,7 @@ export default function Board() {
                       setDragId(null);
                       setDropTarget(null);
                     }}
-                    onDragOver={(e) => onDragOverCard(e, s.value, index)}
+                    onDragOver={(e) => onDragOverCard(e, s.key, index)}
                     onClick={() => setSelected(issue.id)}
                   >
                     <div className="card-title">{issue.title}</div>
@@ -224,7 +236,7 @@ export default function Board() {
                     <div className="card-footer">
                       <span className="inline-user">
                         <TypeIcon type={issue.type} />
-                        <span className={`card-key ${issue.status === 'done' ? 'done' : ''}`}>{issue.key}</span>
+                        <span className={`card-key ${issue.status_category === 'done' ? 'done' : ''}`}>{issue.key}</span>
                       </span>
                       <span className="inline-user">
                         {!issue.can_edit && (
@@ -239,12 +251,12 @@ export default function Board() {
                     </div>
                   </div>
                 ))}
-                {dropTarget?.status === s.value &&
+                {dropTarget?.status === s.key &&
                   dropTarget.index >= items.filter((i) => i.id !== dragId).length && <div className="drop-indicator" />}
               </div>
-              {canManage && (
-                <button className="add-card" onClick={() => setCreatingIn(s.value)}>
-                  + Create issue
+              {canCreate && (
+                <button className="add-card" onClick={() => setCreatingIn(s.key)}>
+                  + Create task
                 </button>
               )}
             </div>
@@ -256,6 +268,7 @@ export default function Board() {
         <CreateIssueModal
           projectId={projectId}
           users={users}
+          canManage={canManage}
           defaultStatus={creatingIn}
           onClose={() => setCreatingIn(null)}
           defaultEpicId={epicFilter && epicFilter !== 'none' ? epicFilter : ''}
@@ -268,7 +281,6 @@ export default function Board() {
       {selected && (
         <IssueDetailModal
           issueId={selected}
-          users={users}
           onClose={() => {
             setSelected(null);
             load();

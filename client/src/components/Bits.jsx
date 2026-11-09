@@ -48,7 +48,7 @@ export function PriorityIcon({ priority, withLabel }) {
   );
 }
 
-// Purple label showing which epic an issue belongs to.
+// Purple label showing which epic a task belongs to.
 export function EpicChip({ title, epicKey, onClick }) {
   if (!title) return null;
   const Tag = onClick ? 'button' : 'span';
@@ -80,14 +80,14 @@ export function EpicProgress({ total, done, active, compact }) {
         <span className="seg-active" style={{ width: `${pct(active)}%` }} />
       </div>
       <span className="epic-progress-label">
-        {total ? `${Math.round(pct(done))}% · ${done}/${total} done` : 'No child issues'}
+        {total ? `${Math.round(pct(done))}% · ${done}/${total} done` : 'No child tasks'}
       </span>
     </div>
   );
 }
 
 export function RoleBadge({ role }) {
-  const r = ROLES.find((x) => x.value === role) || ROLES[2];
+  const r = ROLES.find((x) => x.value === role) || ROLES[3];
   return (
     <span className={`role-badge role-${r.value}`} title={r.hint}>
       {r.label}
@@ -99,8 +99,9 @@ export function EmployeeStatus({ status }) {
   return <span className={`emp-status emp-${status}`}>{status === 'active' ? 'Active' : 'Inactive'}</span>;
 }
 
-export function StatusPill({ status, label }) {
-  return <span className={`status-pill status-${status}`}>{label}</span>;
+// A task's stage. Projects name their own stages; the colour follows the stage's category (to do / in progress / done).
+export function StatusPill({ category, label }) {
+  return <span className={`status-pill status-${category || 'todo'}`}>{label}</span>;
 }
 
 export function Modal({ title, onClose, children, wide }) {

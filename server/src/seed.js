@@ -1,305 +1,425 @@
-// Seeds a demo company: employees in every role, teams, projects, issues and comments.
-// Run: npm run seed   (safe to re-run: people/teams are upserted, projects are only added if their key is new)
+// Seeds a demo company: 5 clients, 30 employees, 3 projects per client, epics with stories/tasks/bugs, comments.
+// Run: npm run seed
+// Safe to re-run: employees and clients are upserted by email/name (existing passwords are kept), and the demo
+// projects below are deleted and recreated. Projects and accounts you created yourself are not touched.
 require('dotenv').config();
 const bcrypt = require('bcryptjs');
-const { initDb } = require('./db');
+const { initDb, fixProjectLeads, setUserTeams } = require('./db');
+const { DEFAULT_STAGES, insertStages } = require('./stages');
 
 const PASSWORD = 'password123';
 
-// key, name, email, role, employee code, designation, department, phone, joined (days ago), status
-const EMPLOYEES = [
-  ['admin', 'Admin User', 'admin@example.com', 'admin', 'EMP9001', 'Engineering Manager', 'Engineering', '+91 98450 10001', 1400, 'active'],
-  ['priya', 'Priya Sharma', 'priya@example.com', 'admin', 'EMP9004', 'Product Manager', 'Product', '+91 98450 10004', 900, 'active'],
-  ['alice', 'Alice Developer', 'alice@example.com', 'team_lead', 'EMP9002', 'Senior Developer', 'Engineering', '+91 98450 10002', 1100, 'active'],
-  ['rahul', 'Rahul Verma', 'rahul@example.com', 'team_lead', 'EMP9005', 'Mobile Lead', 'Engineering', '+91 98450 10005', 820, 'active'],
-  ['sofia', 'Sofia Martinez', 'sofia@example.com', 'team_lead', 'EMP9006', 'QA Lead', 'Quality', '+91 98450 10006', 760, 'active'],
-  ['daniel', 'Daniel Kim', 'daniel@example.com', 'team_lead', 'EMP9007', 'DevOps Lead', 'Operations', '+91 98450 10007', 980, 'active'],
-  ['bob', 'Bob Tester', 'bob@example.com', 'member', 'EMP9003', 'QA Engineer', 'Quality', '+91 98450 10003', 600, 'active'],
-  ['arjun', 'Arjun Reddy', 'arjun@example.com', 'member', 'EMP9008', 'Frontend Developer', 'Engineering', '+91 98450 10008', 540, 'active'],
-  ['meera', 'Meera Nair', 'meera@example.com', 'member', 'EMP9009', 'Backend Developer', 'Engineering', '+91 98450 10009', 480, 'active'],
-  ['kiran', 'Kiran Rao', 'kiran@example.com', 'member', 'EMP9010', 'Full Stack Developer', 'Engineering', '+91 98450 10010', 300, 'active'],
-  ['chen', 'Chen Wei', 'chen@example.com', 'member', 'EMP9011', 'iOS Developer', 'Engineering', '+91 98450 10011', 420, 'active'],
-  ['fatima', 'Fatima Khan', 'fatima@example.com', 'member', 'EMP9012', 'Android Developer', 'Engineering', '+91 98450 10012', 390, 'active'],
-  ['lucas', 'Lucas Brown', 'lucas@example.com', 'member', 'EMP9013', 'UI/UX Designer', 'Design', '+91 98450 10013', 350, 'active'],
-  ['ananya', 'Ananya Iyer', 'ananya@example.com', 'member', 'EMP9014', 'Automation Tester', 'Quality', '+91 98450 10014', 210, 'active'],
-  ['omar', 'Omar Haddad', 'omar@example.com', 'member', 'EMP9015', 'Site Reliability Engineer', 'Operations', '+91 98450 10015', 450, 'active'],
-  ['emma', 'Emma Wilson', 'emma@example.com', 'member', 'EMP9016', 'Cloud Engineer', 'Operations', '+91 98450 10016', 700, 'inactive'],
-  ['vikram', 'Vikram Singh', 'vikram@example.com', 'member', 'EMP9017', 'Junior Developer', 'Engineering', '+91 98450 10017', 7, 'active'],
-];
+// Data created by earlier versions of this seed, removed so the new structure is clean.
+const LEGACY_PROJECTS = ['WEB', 'MOB', 'OPS'];
+const LEGACY_TEAMS = ['Core Team', 'Mobile Team', 'QA Team', 'DevOps Team'];
 
-// name, description, lead key, member keys
+// Clients (stored in the teams table).
 const TEAMS = [
-  ['Core Team', 'Builds the web platform and backend APIs', 'alice', ['arjun', 'meera', 'kiran']],
-  ['Mobile Team', 'iOS and Android apps, plus product design', 'rahul', ['chen', 'fatima', 'lucas']],
-  ['QA Team', 'Manual and automated testing, release sign-off', 'sofia', ['bob', 'ananya']],
-  ['DevOps Team', 'CI/CD, cloud infrastructure and monitoring', 'daniel', ['omar', 'emma']],
+  ['VCP', 'Digital platform team for VCP: customer portal, mobile app and data platform.'],
+  ['Ricola', 'E-commerce, ERP integration and marketing sites for Ricola.'],
+  ['Novara Retail', 'Point-of-sale, loyalty and inventory analytics for Novara Retail stores.'],
+  ['Kestrel Logistics', 'Transport, fleet tracking and warehouse systems for Kestrel Logistics.'],
+  ['Orbis Health', 'Patient-facing portals and compliance reporting for Orbis Health clinics.'],
 ];
 
-// Issue: [title, type, status, priority, assignee key | null, due (days from today) | null, created (days ago), description, comments]
-// Comment: [author key, days ago, text]
+// key, name, role, client(s) (null = Super Admin; an array for a Manager of several clients), designation, department, joined (days ago), status
+const EMPLOYEES = [
+  ['admin', 'Admin User', 'super_admin', null, 'IT Administrator', 'Administration', 1500, 'active'],
+  ['priya', 'Priya Sharma', 'super_admin', null, 'Head of Delivery', 'Management', 1300, 'active'],
+  // VCP: 2 Managers, 2 Team Leads, 2 Members
+  // Managers can look after several clients: Rahul manages both VCP and Ricola.
+  ['rahul', 'Rahul Verma', 'manager', ['VCP', 'Ricola'], 'Delivery Manager', 'Delivery', 1100, 'active'],
+  ['neha', 'Neha Kapoor', 'manager', 'VCP', 'Project Manager', 'Delivery', 760, 'active'],
+  ['alice', 'Alice Fernandes', 'team_lead', 'VCP', 'Senior Developer', 'Engineering', 1000, 'active'],
+  ['arjun', 'Arjun Reddy', 'team_lead', 'VCP', 'Mobile Lead', 'Engineering', 820, 'active'],
+  ['bob', 'Bob Mathew', 'member', 'VCP', 'QA Engineer', 'Quality', 600, 'active'],
+  ['meera', 'Meera Nair', 'member', 'VCP', 'Backend Developer', 'Engineering', 480, 'active'],
+  // Ricola: 1 Manager, 2 Team Leads, 3 Members
+  ['sofia', 'Sofia Martinez', 'manager', 'Ricola', 'Account Manager', 'Delivery', 900, 'active'],
+  ['daniel', 'Daniel Kim', 'team_lead', 'Ricola', 'Frontend Lead', 'Engineering', 980, 'active'],
+  ['kiran', 'Kiran Rao', 'team_lead', 'Ricola', 'Integration Lead', 'Engineering', 700, 'active'],
+  ['chen', 'Chen Wei', 'member', 'Ricola', 'Full Stack Developer', 'Engineering', 420, 'active'],
+  ['fatima', 'Fatima Khan', 'member', 'Ricola', 'SAP Consultant', 'Engineering', 390, 'active'],
+  ['lucas', 'Lucas Brown', 'member', 'Ricola', 'UI/UX Designer', 'Design', 350, 'active'],
+  // Novara Retail: 2 Managers, 1 Team Lead, 3 Members (one inactive)
+  ['suresh', 'Suresh Menon', 'manager', 'Novara Retail', 'Delivery Manager', 'Delivery', 1200, 'active'],
+  ['anita', 'Anita Desai', 'manager', 'Novara Retail', 'Product Manager', 'Product', 640, 'active'],
+  ['ravi', 'Ravi Shankar', 'team_lead', 'Novara Retail', 'Tech Lead', 'Engineering', 880, 'active'],
+  ['ananya', 'Ananya Iyer', 'member', 'Novara Retail', 'Android Developer', 'Engineering', 210, 'active'],
+  ['omar', 'Omar Haddad', 'member', 'Novara Retail', 'Data Engineer', 'Engineering', 450, 'active'],
+  ['emma', 'Emma Wilson', 'member', 'Novara Retail', 'QA Engineer', 'Quality', 700, 'inactive'],
+  // Kestrel Logistics: 1 Manager, 2 Team Leads, 2 Members
+  ['deepak', 'Deepak Joshi', 'manager', 'Kestrel Logistics', 'Engagement Manager', 'Delivery', 1050, 'active'],
+  ['sneha', 'Sneha Patil', 'team_lead', 'Kestrel Logistics', 'Backend Lead', 'Engineering', 720, 'active'],
+  ['farhan', 'Farhan Ali', 'team_lead', 'Kestrel Logistics', 'IoT Lead', 'Engineering', 610, 'active'],
+  ['vikram', 'Vikram Singh', 'member', 'Kestrel Logistics', 'Junior Developer', 'Engineering', 30, 'active'],
+  ['pooja', 'Pooja Gupta', 'member', 'Kestrel Logistics', 'Frontend Developer', 'Engineering', 330, 'active'],
+  // Orbis Health: 1 Manager, 1 Team Lead, 3 Members
+  ['karthik', 'Karthik Subramanian', 'manager', 'Orbis Health', 'Delivery Manager', 'Delivery', 1150, 'active'],
+  ['divya', 'Divya Krishnan', 'team_lead', 'Orbis Health', 'Senior Developer', 'Engineering', 800, 'active'],
+  ['rohan', 'Rohan Mehta', 'member', 'Orbis Health', 'Backend Developer', 'Engineering', 260, 'active'],
+  ['nisha', 'Nisha Bhat', 'member', 'Orbis Health', 'QA Analyst', 'Quality', 300, 'active'],
+  ['aditya', 'Aditya Kulkarni', 'member', 'Orbis Health', 'Frontend Developer', 'Engineering', 150, 'active'],
+];
+
+// Each project: client, key, name, description, lead, epics.
+// Epic: [title, assignee, status, description, children]. Child: [type, title].
+// Child statuses, priorities and assignees are derived so the boards look realistic.
 const PROJECTS = [
-  {
-    key: 'WEB',
-    name: 'Customer Portal',
-    description: 'Self-service web portal where customers manage accounts, orders and support tickets.',
-    lead: 'alice',
-    reporter: 'priya',
-    issues: [
-      ['Customer self-service portal v2', 'epic', 'in_progress', 'high', 'alice', 30, 40,
-        'Umbrella epic for the portal redesign: new navigation, faster dashboard, and order tracking.', [
-          ['priya', 39, 'Target is to ship v2 before the end of the quarter. Please break this into stories.'],
-          ['alice', 38, 'Stories are created. I will review the scope with the team on Monday.'],
-        ]],
-      ['As a customer I can track my order status in real time', 'story', 'in_progress', 'high', 'arjun', 9, 21,
-        'Show a timeline (Placed > Packed > Shipped > Delivered) on the order page. Data comes from the /orders/:id/events API.\n\nAcceptance criteria:\n- Timeline updates without page refresh\n- Works on mobile widths', [
-          ['arjun', 10, 'Timeline UI is done. Waiting on the events API from Meera.'],
-          ['meera', 8, 'API is merged to develop, you can integrate now.'],
-        ]],
-      ['Build /orders/:id/events API', 'task', 'done', 'high', 'meera', null, 25,
-        'Expose order events from the fulfilment service. Paginate and sort by timestamp.', [
-          ['alice', 12, 'Reviewed and approved. Nice work on the tests.'],
-        ]],
-      ['Dashboard takes 8 seconds to load for large accounts', 'bug', 'in_review', 'highest', 'meera', 2, 14,
-        'Accounts with more than 5,000 orders see very slow dashboard loads. Profiling shows an N+1 query on the invoices widget.\n\nSteps: log in as bigcorp@test, open Dashboard.', [
-          ['sofia', 13, 'Reproduced on staging: 8.2s average.'],
-          ['meera', 4, 'Fixed with a single JOIN and an index on invoices(account_id). Now ~600ms. PR is up.'],
-          ['bob', 3, 'Will verify on staging after the deploy.'],
-        ]],
-      ['Login fails when password contains a "+" character', 'bug', 'done', 'high', 'kiran', null, 30,
-        'The password was being URL-encoded twice. Users with "+" in their password could not log in.', [
-          ['bob', 29, 'Confirmed on Chrome and Firefox.'],
-          ['kiran', 27, 'Fixed and released in 2.3.1.'],
-        ]],
-      ['Redesign account settings page', 'story', 'todo', 'medium', 'lucas', 20, 10,
-        'Group settings into Profile, Security, Notifications and Billing tabs. Figma link in the epic.', []],
-      ['Add two-factor authentication (TOTP)', 'story', 'todo', 'high', 'kiran', 25, 9,
-        'Allow users to enable 2FA with an authenticator app. Include recovery codes.', [
-          ['priya', 8, 'This is a requirement from two enterprise customers. Please prioritise after order tracking.'],
-        ]],
-      ['Invoice PDF shows wrong currency symbol for EUR', 'bug', 'todo', 'medium', 'arjun', -3, 12,
-        'Invoices for EU customers show "$" instead of "€". The amount itself is correct.', [
-          ['sofia', 11, 'Happens only for invoices generated before the locale is loaded.'],
-        ]],
-      ['Write end-to-end tests for checkout flow', 'task', 'in_progress', 'medium', 'ananya', 6, 8,
-        'Cover guest checkout, saved card and coupon code paths using Playwright.', []],
-      ['Upgrade React to 18 and remove deprecated lifecycles', 'task', 'done', 'low', 'arjun', null, 45,
-        'Housekeeping task. Remove componentWillReceiveProps usages.', []],
-      ['Search results do not highlight matched text', 'bug', 'todo', 'low', null, null, 5,
-        'Minor UX issue reported by a customer. Matched terms should be bold in search results.', []],
-      ['Add "Download all invoices" as ZIP', 'story', 'todo', 'lowest', null, null, 3,
-        'Nice-to-have request from the finance team.', []],
-      ['Onboarding: set up local dev environment', 'task', 'in_progress', 'low', 'vikram', 2, 6,
-        'Welcome, Vikram! Follow the README, run the app locally, and fix one "good first issue".', [
-          ['alice', 6, 'Ping me if you get stuck on the database setup.'],
-          ['vikram', 5, 'App is running locally. Picking up the search highlight bug next.'],
-        ]],
-      ['Session timeout warning before auto logout', 'story', 'in_review', 'medium', 'kiran', 4, 15,
-        'Show a modal 2 minutes before the session expires with "Stay signed in" option.', [
-          ['bob', 2, 'Tested: works, but the countdown keeps running in background tabs. Minor.'],
-        ]],
-    ],
-  },
-  {
-    key: 'MOB',
-    name: 'Mobile App',
-    description: 'iOS and Android apps for customers on the go.',
-    lead: 'rahul',
-    reporter: 'priya',
-    issues: [
-      ['Mobile app 3.0 release', 'epic', 'in_progress', 'highest', 'rahul', 18, 35,
-        'Release 3.0 includes push notifications, biometric login and the new home screen.', [
-          ['priya', 34, 'Marketing launch is planned around this release. Keep me posted on any risk.'],
-        ]],
-      ['Push notifications for order updates', 'story', 'in_progress', 'high', 'fatima', 8, 20,
-        'Use FCM on Android and APNs on iOS. Users can turn off notifications per category.', [
-          ['fatima', 7, 'Android side is working end to end on test devices.'],
-          ['chen', 6, 'iOS needs the new APNs key from DevOps.'],
-          ['daniel', 5, 'Key is uploaded to the secrets store.'],
-        ]],
-      ['Face ID / fingerprint login', 'story', 'todo', 'high', 'chen', 15, 18,
-        'Biometric login after the first password login. Fall back to PIN.', []],
-      ['App crashes on Android 14 when opening camera', 'bug', 'in_progress', 'highest', 'fatima', 1, 4,
-        'Crash in CameraX when permission is denied then granted. 2.1% of Android sessions affected.', [
-          ['sofia', 4, 'Crash logs attached from Firebase Crashlytics. Top crash this week.'],
-          ['rahul', 3, 'Treat this as a release blocker.'],
-        ]],
-      ['New home screen design', 'story', 'done', 'medium', 'lucas', null, 30,
-        'Cards for recent orders, offers and support. Approved by product.', [
-          ['priya', 22, 'Looks great. Approved.'],
-        ]],
-      ['Implement new home screen (iOS)', 'task', 'in_review', 'medium', 'chen', 3, 16, 'Build the approved design in SwiftUI.', []],
-      ['Implement new home screen (Android)', 'task', 'in_progress', 'medium', 'fatima', 5, 16, 'Build the approved design in Jetpack Compose.', []],
-      ['Dark mode text is unreadable on order details', 'bug', 'todo', 'medium', 'lucas', 10, 7,
-        'Grey text on dark grey background. Need new colour tokens.', []],
-      ['Regression test plan for 3.0', 'task', 'todo', 'high', 'sofia', 14, 6,
-        'List devices, OS versions and critical flows to test before release.', []],
-      ['App size increased to 85 MB', 'bug', 'todo', 'low', null, null, 9,
-        'Investigate large assets and unused libraries.', []],
-      ['Offline mode for viewing past orders', 'story', 'todo', 'lowest', null, null, 2, 'Cache the last 50 orders locally.', []],
-      ['Fix typo on onboarding screen 2', 'bug', 'done', 'lowest', 'lucas', null, 11, '"Recieve" should be "Receive".', []],
-    ],
-  },
-  {
-    key: 'OPS',
-    name: 'Infrastructure',
-    description: 'Cloud infrastructure, CI/CD pipelines, monitoring and security.',
-    lead: 'daniel',
-    reporter: 'admin',
-    issues: [
-      ['Migrate services to Kubernetes', 'epic', 'in_progress', 'high', 'daniel', 45, 60,
-        'Move all services from VMs to the managed Kubernetes cluster.', [
-          ['admin', 58, 'Start with stateless services. Databases stay on managed instances.'],
-        ]],
-      ['Move API service to Kubernetes', 'task', 'done', 'high', 'omar', null, 50, 'Helm chart, HPA and readiness probes.', [
-        ['daniel', 33, 'Running in production for a week with no issues.'],
+  // ---------- VCP ----------
+  { team: 'VCP', key: 'VCPWEB', name: 'VCP Customer Portal', lead: 'alice',
+    description: 'Self-service portal where VCP customers manage accounts, invoices and orders.',
+    epics: [
+      ['Self-service account management', 'alice', 'in_progress', 'Let customers manage their own profile, invoices and contacts without calling support.', [
+        ['story', 'Customers can update profile and contact details'],
+        ['story', 'Download invoices as PDF'],
+        ['bug', 'Password reset email not sent for uppercase email addresses'],
+        ['task', 'Audit log for profile changes'],
       ]],
-      ['Move worker service to Kubernetes', 'task', 'in_progress', 'medium', 'omar', 7, 30, 'Queue workers with KEDA autoscaling.', []],
-      ['Set up centralised logging', 'task', 'done', 'medium', 'emma', null, 90,
-        'Ship logs from all services to the logging cluster with 30-day retention.', [
-          ['emma', 70, 'Done. Dashboards are shared in the wiki.'],
-        ]],
-      ['SSL certificate for api.example.com expires in 10 days', 'bug', 'todo', 'highest', 'daniel', 2, 1,
-        'Auto-renewal failed because the DNS challenge record was removed.', [
-          ['omar', 1, 'I can take this if Daniel is busy with the migration.'],
-        ]],
-      ['CI pipeline takes 25 minutes', 'task', 'in_review', 'medium', 'omar', 5, 12,
-        'Add test parallelism and dependency caching. Goal: under 10 minutes.', [
-          ['omar', 2, 'Down to 9 minutes with caching and 4 parallel runners.'],
-        ]],
-      ['Nightly database backup restore test', 'task', 'todo', 'high', 'daniel', 9, 8, 'Automate a weekly restore to a scratch instance and verify row counts.', []],
-      ['Alert fatigue: too many low-priority pages', 'story', 'todo', 'low', null, null, 4, 'Review alert rules and move non-urgent alerts to Slack only.', []],
-      ['Rotate leaked staging API key', 'bug', 'done', 'highest', 'emma', null, 100, 'Key was committed to a public gist. Rotated and audited access logs.', []],
-    ],
-  },
+      ['Portal performance & accessibility', 'alice', 'todo', 'Bring page loads under 2 seconds and meet WCAG 2.1 AA.', [
+        ['task', 'Lazy-load dashboard widgets'],
+        ['bug', 'Screen reader skips the navigation menu'],
+        ['story', 'Dark mode for the portal'],
+      ]],
+    ] },
+  { team: 'VCP', key: 'VCPMOB', name: 'VCP Mobile App', lead: 'arjun',
+    description: 'iOS and Android app for VCP field customers.',
+    epics: [
+      ['Offline mode', 'arjun', 'in_progress', 'The app keeps working without network and syncs when back online.', [
+        ['story', 'Cache the last 30 days of orders offline'],
+        ['task', 'Sync queue for offline edits'],
+        ['bug', 'App crashes when the network drops during sync'],
+      ]],
+      ['Push notifications', 'arjun', 'todo', 'Notify customers about order and account events.', [
+        ['story', 'Notify users when an order ships'],
+        ['task', 'Integrate Firebase Cloud Messaging'],
+        ['task', 'Notification preferences screen'],
+      ]],
+    ] },
+  { team: 'VCP', key: 'VCPDATA', name: 'VCP Data Platform', lead: 'alice',
+    description: 'Data warehouse and executive reporting for VCP.',
+    epics: [
+      ['Nightly ETL pipeline', 'alice', 'done', 'Load ERP and portal data into the warehouse every night.', [
+        ['task', 'Extract orders from the legacy ERP'],
+        ['task', 'Load into the warehouse with dbt models'],
+        ['bug', 'Duplicate rows when the job retries'],
+      ]],
+      // Assigned to Arjun (Team Lead) although Alice leads the project: Arjun manages this epic and its issues.
+      ['Executive dashboards', 'arjun', 'in_progress', 'Self-service dashboards for the VCP leadership team.', [
+        ['story', 'Revenue by region dashboard'],
+        ['story', 'Customer churn trend dashboard'],
+        ['task', 'Row-level security for dashboards'],
+        ['bug', 'Dashboard dates shown in UTC instead of CET'],
+      ]],
+    ] },
+  // ---------- Ricola ----------
+  { team: 'Ricola', key: 'RICSHOP', name: 'Ricola Webshop', lead: 'daniel',
+    description: 'Consumer webshop for Ricola products in Switzerland and the EU.',
+    epics: [
+      ['Checkout redesign', 'daniel', 'in_progress', 'Reduce checkout drop-off with a faster one-page checkout.', [
+        ['story', 'One-page checkout'],
+        ['story', 'Pay with TWINT and PayPal'],
+        ['bug', 'Shipping cost not updated after changing country'],
+        ['task', 'A/B test setup for checkout'],
+      ]],
+      ['Product catalogue', 'kiran', 'todo', 'Better product discovery across flavours and pack sizes.', [
+        ['story', 'Filter products by flavour and pack size'],
+        ['task', 'Import product images from the DAM'],
+        ['bug', 'Search returns no results for words with umlauts'],
+      ]],
+    ] },
+  { team: 'Ricola', key: 'RICERP', name: 'Ricola ERP Integration', lead: 'kiran',
+    description: 'Integration between the webshop and Ricola SAP.',
+    epics: [
+      ['Order sync with SAP', 'kiran', 'in_progress', 'Every webshop order becomes a SAP sales order within 5 minutes.', [
+        ['task', 'Map webshop orders to SAP sales orders'],
+        ['task', 'Retry and dead-letter queue for failed syncs'],
+        ['bug', 'Order totals off by rounding in CHF'],
+      ]],
+      ['Live stock levels', 'kiran', 'todo', 'Show accurate stock from SAP on the webshop.', [
+        ['story', 'Show live stock on product pages'],
+        ['task', 'Hourly stock import job'],
+        ['bug', 'Negative stock shown for bundles'],
+      ]],
+    ] },
+  { team: 'Ricola', key: 'RICMKT', name: 'Ricola Campaign Sites', lead: 'daniel',
+    description: 'Seasonal marketing campaign websites.',
+    epics: [
+      ['Winter campaign', 'daniel', 'done', 'Landing page and newsletter sign-up for the winter campaign.', [
+        ['story', 'Campaign landing page'],
+        ['task', 'Newsletter sign-up integration'],
+        ['bug', 'Hero video does not autoplay on iOS'],
+      ]],
+      ['Multi-language content', 'daniel', 'in_progress', 'All campaign content in German, French, Italian and English.', [
+        ['story', 'German, French and Italian translations'],
+        ['task', 'Language switcher in the header'],
+        ['bug', 'Wrong hreflang tags on translated pages'],
+      ]],
+    ] },
+  // ---------- Novara Retail ----------
+  { team: 'Novara Retail', key: 'NOVPOS', name: 'POS Modernisation', lead: 'ravi',
+    description: 'Replace the legacy point-of-sale software in all Novara stores.',
+    epics: [
+      ['New POS terminal app', 'ravi', 'in_progress', 'Android-based POS app for store terminals.', [
+        ['story', 'Scan barcodes with the built-in camera'],
+        ['story', 'Split payments across card and cash'],
+        ['bug', 'Receipt printer prints blank lines'],
+        ['task', 'Kiosk mode for terminals'],
+      ]],
+      ['Store rollout', 'ravi', 'todo', 'Roll out the new POS to all 40 stores.', [
+        ['task', 'Pilot in 3 stores'],
+        ['task', 'Staff training material'],
+        ['task', 'Rollback plan'],
+      ]],
+    ] },
+  { team: 'Novara Retail', key: 'NOVLOY', name: 'Loyalty App', lead: 'ravi',
+    description: 'Customer loyalty programme app.',
+    epics: [
+      ['Points & rewards', 'ravi', 'in_progress', 'Customers earn and redeem points in stores and online.', [
+        ['story', 'Earn points on every purchase'],
+        ['story', 'Redeem rewards at checkout'],
+        ['bug', 'Points balance not refreshed after redemption'],
+      ]],
+      ['Member onboarding', 'ravi', 'todo', 'Fast sign-up for new loyalty members.', [
+        ['story', 'Sign up with a phone number'],
+        ['task', 'Welcome email journey'],
+        ['bug', 'OTP expires too quickly'],
+      ]],
+    ] },
+  { team: 'Novara Retail', key: 'NOVINV', name: 'Inventory Analytics', lead: 'suresh',
+    description: 'Forecasting and stock alerts for store managers.',
+    epics: [
+      ['Demand forecasting', 'ravi', 'in_progress', 'Forecast weekly demand per store and category.', [
+        ['task', 'Train the forecasting model on 2 years of sales'],
+        ['story', 'Forecast view per store'],
+        ['bug', 'Forecast ignores public holidays'],
+      ]],
+      ['Stock alerts', 'suresh', 'todo', 'Alert store managers before items run out.', [
+        ['story', 'Low-stock alerts by email'],
+        ['task', 'Alert thresholds per category'],
+        ['task', 'Alert history report'],
+      ]],
+    ] },
+  // ---------- Kestrel Logistics ----------
+  { team: 'Kestrel Logistics', key: 'KESTMS', name: 'Transport Management', lead: 'sneha',
+    description: 'Route planning and carrier billing for Kestrel.',
+    epics: [
+      ['Route planning', 'sneha', 'in_progress', 'Plan efficient multi-stop routes for the fleet.', [
+        ['story', 'Plan multi-stop routes on a map'],
+        ['task', 'Integrate the Google Directions API'],
+        ['bug', 'Route ignores truck height restrictions'],
+        ['task', 'Export route sheets as PDF'],
+      ]],
+      ['Carrier billing', 'farhan', 'todo', 'Automate monthly invoicing of partner carriers.', [
+        ['story', 'Generate carrier invoices monthly'],
+        ['task', 'Fuel surcharge rules'],
+        ['bug', 'VAT missing on cross-border invoices'],
+      ]],
+    ] },
+  { team: 'Kestrel Logistics', key: 'KESTRK', name: 'Fleet Tracking', lead: 'farhan',
+    description: 'Live GPS tracking and the driver app.',
+    epics: [
+      ['Live GPS tracking', 'farhan', 'in_progress', 'See every vehicle on a live map.', [
+        ['story', 'Live vehicle positions on a map'],
+        ['task', 'Ingest GPS pings via MQTT'],
+        ['bug', 'Vehicles jump to 0,0 when the signal is lost'],
+      ]],
+      ['Driver app', 'farhan', 'todo', 'Mobile app for drivers on the road.', [
+        ['story', 'Proof of delivery with photo and signature'],
+        ['story', 'Driver shift check-in'],
+        ['task', 'Offline support for rural areas'],
+      ]],
+    ] },
+  { team: 'Kestrel Logistics', key: 'KESWMS', name: 'Warehouse Portal', lead: 'sneha',
+    description: 'Inbound receiving and pick & pack for Kestrel warehouses.',
+    epics: [
+      ['Inbound receiving', 'sneha', 'done', 'Receive shipments against advance shipping notices.', [
+        ['story', 'Receive shipments against ASN'],
+        ['task', 'Label printing for pallets'],
+        ['bug', 'ASN import fails on empty lines'],
+      ]],
+      ['Pick & pack', 'sneha', 'in_progress', 'Faster order picking and packing.', [
+        ['story', 'Wave picking lists'],
+        ['task', 'Packing station UI'],
+        ['bug', 'Pick list sorted incorrectly by aisle'],
+      ]],
+    ] },
+  // ---------- Orbis Health ----------
+  { team: 'Orbis Health', key: 'ORBPAT', name: 'Patient Portal', lead: 'divya',
+    description: 'Online portal for Orbis Health patients.',
+    epics: [
+      ['Medical records access', 'divya', 'in_progress', 'Patients can securely see their own records.', [
+        ['story', 'Patients can view lab results'],
+        ['story', 'Download records as PDF'],
+        ['bug', 'Lab results show the wrong units'],
+        ['task', 'Consent logging for record access'],
+      ]],
+      ['Secure messaging', 'divya', 'todo', 'Patients message their care team.', [
+        ['story', 'Message your doctor'],
+        ['task', 'Encrypt message attachments'],
+        ['task', 'Message retention policy'],
+      ]],
+    ] },
+  { team: 'Orbis Health', key: 'ORBAPT', name: 'Appointment Scheduler', lead: 'divya',
+    description: 'Online booking and reminders for clinic appointments.',
+    epics: [
+      ['Online booking', 'divya', 'in_progress', 'Book, reschedule and cancel appointments online.', [
+        ['story', 'Book appointments by specialty'],
+        ['story', 'Reschedule or cancel online'],
+        ['bug', 'Double booking when two users pick the same slot'],
+      ]],
+      ['Reminders', 'divya', 'todo', 'Reduce no-shows with automatic reminders.', [
+        ['task', 'SMS reminders 24 hours before'],
+        ['task', 'Email reminders with calendar invite'],
+        ['bug', 'Reminder sent for cancelled appointments'],
+      ]],
+    ] },
+  { team: 'Orbis Health', key: 'ORBCMP', name: 'Compliance Reporting', lead: 'karthik',
+    description: 'Audit and data-retention reporting for regulators.',
+    epics: [
+      ['Audit reports', 'divya', 'in_progress', 'Monthly reports of who accessed patient data.', [
+        ['story', 'Monthly access audit report'],
+        ['task', 'Automate report generation'],
+        ['bug', 'Report times off by one hour after DST change'],
+      ]],
+      ['Data retention', 'karthik', 'todo', 'Delete records that are past their retention period.', [
+        ['task', 'Purge records past the retention period'],
+        ['story', 'Retention settings per record type'],
+        ['task', 'Retention policy documentation'],
+      ]],
+    ] },
 ];
 
-// Epic → child issue titles (per project key). Applied on every run, only to issues not yet in an epic.
-const EPIC_LINKS = {
-  WEB: {
-    'Customer self-service portal v2': [
-      'As a customer I can track my order status in real time',
-      'Build /orders/:id/events API',
-      'Dashboard takes 8 seconds to load for large accounts',
-      'Redesign account settings page',
-      'Add two-factor authentication (TOTP)',
-      'Session timeout warning before auto logout',
-      'Write end-to-end tests for checkout flow',
-    ],
-  },
-  MOB: {
-    'Mobile app 3.0 release': [
-      'Push notifications for order updates',
-      'Face ID / fingerprint login',
-      'App crashes on Android 14 when opening camera',
-      'New home screen design',
-      'Implement new home screen (iOS)',
-      'Implement new home screen (Android)',
-      'Dark mode text is unreadable on order details',
-      'Regression test plan for 3.0',
-    ],
-  },
-  OPS: {
-    'Migrate services to Kubernetes': ['Move API service to Kubernetes', 'Move worker service to Kubernetes', 'CI pipeline takes 25 minutes'],
-  },
+const CHILD_STATUS = {
+  done: ['done', 'done', 'done', 'done'],
+  in_progress: ['done', 'in_progress', 'in_review', 'todo'],
+  todo: ['todo', 'todo', 'in_progress', 'todo'],
+};
+const COMMENTS = {
+  in_progress: 'Started on this, will share an update by end of day.',
+  in_review: 'Pull request is ready for review.',
+  done: 'Verified on staging and closed.',
+};
+const priorityFor = (type, i) =>
+  type === 'bug' ? (i % 2 ? 'high' : 'highest') : type === 'story' ? (i % 2 ? 'medium' : 'high') : i % 2 ? 'low' : 'medium';
+
+const dateOffset = (days) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
 };
 
-async function linkEpics(db) {
-  let linked = 0;
-  for (const [key, epics] of Object.entries(EPIC_LINKS)) {
-    const [[proj]] = await db.query('SELECT id FROM projects WHERE project_key = ?', [key]);
-    if (!proj) continue;
-    for (const [epicTitle, childTitles] of Object.entries(epics)) {
-      const [[epic]] = await db.query("SELECT id FROM issues WHERE project_id = ? AND type = 'epic' AND title = ?", [proj.id, epicTitle]);
-      if (!epic) continue;
-      const [r] = await db.query(
-        "UPDATE issues SET epic_id = ? WHERE project_id = ? AND type <> 'epic' AND epic_id IS NULL AND title IN (?)",
-        [epic.id, proj.id, childTitles]
-      );
-      linked += r.affectedRows;
-    }
-  }
-  return linked;
-}
-
-async function main() {
+async function run() {
   const db = await initDb();
   const hash = await bcrypt.hash(PASSWORD, 10);
 
-  // ---- Employees (upsert; existing passwords are kept) ----
+  // Remove the old demo structure.
+  await db.query('DELETE FROM projects WHERE project_key IN (?)', [LEGACY_PROJECTS]);
+  await db.query('DELETE FROM teams WHERE name IN (?)', [LEGACY_TEAMS]);
+
+  // Teams
+  const teamIds = {};
+  for (const [name, description] of TEAMS) {
+    await db.query('INSERT INTO teams (name, description) VALUES (?, ?) ON DUPLICATE KEY UPDATE description = VALUES(description)', [name, description]);
+    const [[t]] = await db.query('SELECT id FROM teams WHERE name = ?', [name]);
+    teamIds[name] = t.id;
+  }
+
+  // Employees (upsert by email; keeps the password of existing accounts)
   const ids = {};
-  for (const [key, name, email, role, code, designation, department, phone, joinedDaysAgo, status] of EMPLOYEES) {
+  for (const [i, [key, name, role, team, designation, department, joined, status]] of EMPLOYEES.entries()) {
+    const email = `${key}@example.com`;
+    const code = `SBP${String(1001 + i)}`;
+    // Free the code if an unrelated account holds it.
+    await db.query('UPDATE users SET employee_code = NULL WHERE employee_code = ? AND email <> ?', [code, email]);
     await db.query(
-      `INSERT INTO users (name, email, password_hash, role, employee_code, designation, department, phone, joined_on, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, DATE_SUB(CURDATE(), INTERVAL ? DAY), ?)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), role = VALUES(role), designation = VALUES(designation),
-         department = VALUES(department), phone = VALUES(phone), joined_on = VALUES(joined_on), status = VALUES(status)`,
-      [name, email, hash, role, code, designation, department, phone, joinedDaysAgo, status]
+      `INSERT INTO users (name, email, password_hash, role, employee_code, phone, designation, department, status, joined_on)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE name = VALUES(name), role = VALUES(role), employee_code = VALUES(employee_code),
+         phone = VALUES(phone), designation = VALUES(designation), department = VALUES(department),
+         status = VALUES(status), joined_on = VALUES(joined_on)`,
+      [name, email, hash, role, code, `+91 98450 ${String(20001 + i)}`, designation, department, status, dateOffset(-joined)]
     );
-    const [[row]] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
-    ids[key] = row.id;
+    const [[u]] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
+    ids[key] = u.id;
+    await setUserTeams(db, u.id, [].concat(team || []).map((t) => teamIds[t]));
   }
+  const emp = Object.fromEntries(EMPLOYEES.map((e) => [e[0], { role: e[2], teams: [].concat(e[3] || []), status: e[7] }]));
 
-  // ---- Teams ----
-  for (const [name, description, leadKey, memberKeys] of TEAMS) {
-    await db.query(
-      `INSERT INTO teams (name, description, lead_id) VALUES (?, ?, ?)
-       ON DUPLICATE KEY UPDATE description = VALUES(description), lead_id = VALUES(lead_id)`,
-      [name, description, ids[leadKey]]
+  // Projects (recreated on every run)
+  await db.query('DELETE FROM projects WHERE project_key IN (?)', [PROJECTS.map((p) => p.key)]);
+  let issueTotal = 0;
+  let commentTotal = 0;
+  const rotation = {}; // per-team assignee rotation
+  for (const [pIdx, p] of PROJECTS.entries()) {
+    const teamId = teamIds[p.team];
+    const [res] = await db.query(
+      'INSERT INTO projects (project_key, name, description, team_id, lead_id, created_at) VALUES (?, ?, ?, ?, ?, NOW() - INTERVAL ? DAY)',
+      [p.key, p.name, p.description, teamId, ids[p.lead], 90 - pIdx]
     );
-    const [[team]] = await db.query('SELECT id FROM teams WHERE name = ?', [name]);
-    await db.query('UPDATE users SET team_id = ? WHERE id IN (?)', [team.id, [leadKey, ...memberKeys].map((k) => ids[k])]);
-  }
-
-  // ---- Projects, issues, comments ----
-  const created = [];
-  for (const proj of PROJECTS) {
-    const [exists] = await db.query('SELECT id FROM projects WHERE project_key = ?', [proj.key]);
-    if (exists.length) continue;
-
-    const [p] = await db.query(
-      'INSERT INTO projects (project_key, name, description, lead_id, created_at) VALUES (?, ?, ?, ?, DATE_SUB(NOW(), INTERVAL 120 DAY))',
-      [proj.key, proj.name, proj.description, ids[proj.lead]]
+    const projectId = res.insertId;
+    await insertStages(db, projectId, DEFAULT_STAGES);
+    const manager = Object.keys(emp).find((k) => emp[k].teams.includes(p.team) && emp[k].role === 'manager');
+    // People who pick up child tasks: active Team Leads and Members of the client.
+    const workers = Object.keys(emp).filter(
+      (k) => emp[k].teams.includes(p.team) && emp[k].status === 'active' && ['team_lead', 'member'].includes(emp[k].role)
     );
-    const positions = {};
+    rotation[p.team] ??= 0;
     let number = 0;
-    for (const [title, type, status, priority, assignee, dueIn, createdAgo, description, comments] of proj.issues) {
-      number++;
-      positions[status] = (positions[status] ?? -1) + 1;
-      const lastActivity = comments.length ? Math.min(...comments.map((c) => c[1])) : createdAgo;
+    const positions = {};
+    const insertIssue = async (f) => {
+      number += 1;
+      positions[f.status] = (positions[f.status] ?? -1) + 1;
       const [r] = await db.query(
-        `INSERT INTO issues (project_id, number, title, description, type, status, priority, assignee_id, reporter_id,
+        `INSERT INTO issues (project_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id,
                              position, due_date, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 IF(? IS NULL, NULL, DATE_ADD(CURDATE(), INTERVAL ? DAY)),
-                 DATE_SUB(NOW(), INTERVAL ? DAY), DATE_SUB(NOW(), INTERVAL ? DAY))`,
-        [p.insertId, number, title, description, type, status, priority, assignee ? ids[assignee] : null,
-          ids[proj.reporter], positions[status], dueIn, dueIn, createdAgo, lastActivity]
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW() - INTERVAL ? DAY, NOW() - INTERVAL ? DAY)`,
+        [projectId, f.epicId || null, number, f.title, f.description || null, f.type, f.status, f.priority,
+          f.assignee ? ids[f.assignee] : null, ids[f.reporter], positions[f.status], f.due, f.created, f.updated]
       );
-      for (const [author, daysAgo, body] of comments) {
-        await db.query(
-          'INSERT INTO comments (issue_id, user_id, body, created_at) VALUES (?, ?, ?, DATE_SUB(NOW(), INTERVAL ? DAY))',
-          [r.insertId, ids[author], body, daysAgo]
-        );
+      issueTotal += 1;
+      return r.insertId;
+    };
+    const comment = async (issueId, author, daysAgo, body) => {
+      await db.query('INSERT INTO comments (issue_id, user_id, body, created_at) VALUES (?, ?, ?, NOW() - INTERVAL ? DAY)', [
+        issueId, ids[author], body, daysAgo,
+      ]);
+      commentTotal += 1;
+    };
+
+    for (const [eIdx, [title, assignee, status, description, children]] of p.epics.entries()) {
+      const epicId = await insertIssue({
+        type: 'epic', title, description, status, priority: eIdx === 0 ? 'high' : 'medium', assignee,
+        reporter: manager, due: status === 'done' ? null : dateOffset(status === 'todo' ? 50 + eIdx * 10 : 25 + pIdx),
+        created: 60 - eIdx * 10, updated: 3 + eIdx,
+      });
+      await comment(epicId, manager, 58 - eIdx * 10, `Kick-off done with the ${p.team} stakeholders. Scope for this epic is agreed.`);
+      if (ids[assignee] !== ids[manager]) await comment(epicId, assignee, 56 - eIdx * 10, 'Child issues are created and assigned. Will track progress here.');
+
+      for (const [cIdx, [type, childTitle]] of children.entries()) {
+        const childStatus = CHILD_STATUS[status][cIdx % 4];
+        const n = rotation[p.team]++;
+        const childAssignee = n % 7 === 6 ? null : workers[n % workers.length]; // a few are left unassigned
+        const childId = await insertIssue({
+          epicId, type, title: childTitle, status: childStatus, priority: priorityFor(type, cIdx), assignee: childAssignee,
+          reporter: assignee,
+          description: type === 'bug' ? `Found during testing on the ${p.team} staging environment.` : null,
+          due: childStatus === 'done' ? null : cIdx % 2 === 0 ? dateOffset(cIdx === 2 ? -2 : 7 + cIdx * 4) : null,
+          created: 40 - cIdx * 3, updated: 1 + cIdx,
+        });
+        if (childAssignee && COMMENTS[childStatus]) await comment(childId, childAssignee, 2 + cIdx, COMMENTS[childStatus]);
       }
     }
-    await db.query('UPDATE projects SET issue_counter = ? WHERE id = ?', [number, p.insertId]);
-    created.push(`${proj.key} (${number} issues)`);
+    await db.query('UPDATE projects SET issue_counter = ? WHERE id = ?', [number, projectId]);
   }
 
-  const linked = await linkEpics(db);
-
-  console.log(`Employees: ${EMPLOYEES.length} upserted, teams: ${TEAMS.length} upserted`);
-  console.log(`Issues linked to epics: ${linked}`);
-  console.log(created.length ? `Projects created: ${created.join(', ')}` : 'Projects already existed, none added');
-  console.log(`\nDemo logins (password for new accounts: ${PASSWORD}):`);
-  console.log('  Manager    admin@example.com, priya@example.com');
-  console.log('  Team Lead  alice@example.com (Core), rahul@example.com (Mobile), sofia@example.com (QA), daniel@example.com (DevOps)');
-  console.log('  Member     arjun@example.com, bob@example.com, chen@example.com, vikram@example.com (no team) ...');
-  console.log('  Inactive   emma@example.com (cannot log in)');
-  process.exit(0);
+  await fixProjectLeads(db);
+  console.log(`Seeded ${TEAMS.length} clients, ${EMPLOYEES.length} employees, ${PROJECTS.length} projects, ${issueTotal} tasks, ${commentTotal} comments.`);
+  console.log(`All demo employees use the password "${PASSWORD}" (e.g. admin@example.com, rahul@example.com, alice@example.com, bob@example.com).`);
+  await db.end();
 }
 
-main().catch((err) => {
+run().catch((err) => {
   console.error(err);
   process.exit(1);
 });
