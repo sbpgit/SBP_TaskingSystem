@@ -71,6 +71,10 @@ const canManageProjectIssues = (user, project) =>
   canManageProject(user, project) ||
   (user.role === 'team_lead' && inTeam(user, project.team_id) && project.lead_id != null && project.lead_id === user.id);
 
+// Edit a project's name, description and stages: Super Admins, the client's Managers and the Team Lead leading it.
+// Changing the lead, moving the project to another client and deleting it stay with canManageProject.
+const canEditProjectSettings = (user, project) => canManageProjectIssues(user, project);
+
 // Issues must be loaded with project_team_id, project_lead_id and epic_assignee_id (see ISSUE_SELECT).
 const projectOf = (issue) => ({ team_id: issue.project_team_id, lead_id: issue.project_lead_id });
 
@@ -109,6 +113,7 @@ module.exports = {
   canManageTeamMembers,
   canManageProject,
   canManageProjectIssues,
+  canEditProjectSettings,
   canManageIssue,
   canCreateIssue,
   typeAllowedFor,

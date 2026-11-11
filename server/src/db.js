@@ -1,9 +1,12 @@
 const fs = require('fs');
 const path = require('path');
-const mysql = require('mysql2/promise');
 const { DEFAULT_STAGES, insertStages } = require('./stages');
+const { localDate, addDays } = require('./versions');
 
 let pool;
+
+// DB_CLIENT=sqlite (default): a local file, no database server needed. DB_CLIENT=mysql: a MySQL server.
+const dbClient = () => (process.env.DB_CLIENT || 'sqlite').toLowerCase();
 
 function connectionConfig() {
   return {
@@ -14,8 +17,23 @@ function connectionConfig() {
   };
 }
 
-// Creates the database (if missing), the connection pool, and all tables.
+// Opens the database and creates/upgrades all tables.
 async function initDb() {
+  const client = dbClient();
+  if (client === 'sqlite') {
+    const file = path.resolve(__dirname, '..', process.env.SQLITE_FILE || 'data/ticketing.db');
+    pool = require('./sqlite').open(file);
+    pool.exec(fs.readFileSync(path.join(__dirname, 'schema.sqlite.sql'), 'utf8'));
+    await migrateCommon();
+    return pool;
+  }
+  if (client !== 'mysql') throw new Error(`DB_CLIENT must be "sqlite" or "mysql" (got "${client}")`);
+  return initMysql();
+}
+
+// Creates the MySQL database (if missing), the connection pool, and all tables.
+async function initMysql() {
+  const mysql = require('mysql2/promise');
   const dbName = process.env.DB_NAME || 'ticketing_system';
   if (!/^[A-Za-z0-9_]+$/.test(dbName)) throw new Error('DB_NAME may only contain letters, digits and underscores');
 
@@ -34,7 +52,9 @@ async function initDb() {
 
   const schema = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   await pool.query(schema);
+  pool.dialect = 'mysql';
   await migrate(dbName);
+  await migrateCommon();
   return pool;
 }
 
@@ -53,6 +73,7 @@ const USER_COLUMNS = [
   ['joined_on', 'DATE NULL'],
 ];
 
+// Upgrades MySQL databases created by earlier versions (SQLite databases always start from the current schema).
 async function migrate(dbName) {
   const [existing] = await pool.query(
     "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users'",
@@ -129,6 +150,86 @@ async function migrate(dbName) {
   if (statusCol?.DATA_TYPE === 'enum') {
     await pool.query("ALTER TABLE issues MODIFY COLUMN status VARCHAR(40) NOT NULL DEFAULT 'todo'");
   }
+}
+
+async function hasColumn(table, column) {
+  if (pool.dialect === 'sqlite') {
+    const [cols] = await pool.query(`PRAGMA table_info(${table})`);
+    return cols.some((c) => c.name === column);
+  }
+  const [rows] = await pool.query(
+    'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [table, column]
+  );
+  return rows.length > 0;
+}
+
+// Stage category "in_review" (added after "todo", "in_progress", "done"). Returns true when the database was upgraded.
+async function addInReviewCategory() {
+  if (pool.dialect === 'sqlite') {
+    const [[t]] = await pool.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'project_stages'");
+    if (!t || t.sql.includes('in_review')) return false;
+    // SQLite cannot change a CHECK constraint: rebuild the table (nothing references it by foreign key).
+    pool.exec(`
+      BEGIN;
+      CREATE TABLE project_stages_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        stage_key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'in_progress' CHECK (category IN ('todo','in_progress','in_review','done')),
+        position INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (project_id, stage_key)
+      );
+      INSERT INTO project_stages_new (id, project_id, stage_key, name, category, position)
+        SELECT id, project_id, stage_key, name, category, position FROM project_stages;
+      DROP TABLE project_stages;
+      ALTER TABLE project_stages_new RENAME TO project_stages;
+      COMMIT;`);
+    return true;
+  }
+  const [[col]] = await pool.query(
+    "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'project_stages' AND COLUMN_NAME = 'category'"
+  );
+  if (!col || col.COLUMN_TYPE.includes('in_review')) return false;
+  await pool.query("ALTER TABLE project_stages MODIFY COLUMN category ENUM('todo','in_progress','in_review','done') NOT NULL DEFAULT 'in_progress'");
+  return true;
+}
+
+// Data fixes for both databases, safe to run on every startup.
+async function migrateCommon() {
+  // The default "In Review" stage counted as "In progress" before "In review" existed; switch it once, on upgrade.
+  if (await addInReviewCategory()) {
+    await pool.query("UPDATE project_stages SET category = 'in_review' WHERE stage_key = 'in_review' AND name = 'In Review' AND category = 'in_progress'");
+  }
+
+  // Versions: every task belongs to a version of its project.
+  if (!(await hasColumn('issues', 'version_id'))) {
+    if (pool.dialect === 'sqlite') {
+      await pool.query('ALTER TABLE issues ADD COLUMN version_id INTEGER NULL REFERENCES project_versions(id) ON DELETE SET NULL');
+    } else {
+      await pool.query('ALTER TABLE issues ADD COLUMN version_id INT NULL AFTER epic_id');
+      await pool.query(
+        'ALTER TABLE issues ADD CONSTRAINT fk_issues_version FOREIGN KEY (version_id) REFERENCES project_versions(id) ON DELETE SET NULL'
+      );
+    }
+  }
+  if (pool.dialect === 'sqlite') await pool.query('CREATE INDEX IF NOT EXISTS idx_issues_version ON issues (version_id)');
+  // Projects from before versions get "Version 1" (from the project's start until two weeks from now) holding all their tasks.
+  const [noVersion] = await pool.query(
+    'SELECT p.id, p.created_at FROM projects p WHERE NOT EXISTS (SELECT 1 FROM project_versions v WHERE v.project_id = p.id)'
+  );
+  const today = localDate();
+  for (const p of noVersion) {
+    const start = String(p.created_at || today).slice(0, 10);
+    await pool.query('INSERT INTO project_versions (project_id, name, start_date, end_date) VALUES (?, ?, ?, ?)', [
+      p.id, 'Version 1', start < today ? start : today, addDays(today, 13),
+    ]);
+  }
+  await pool.query(
+    `UPDATE issues SET version_id = (SELECT MIN(v.id) FROM project_versions v WHERE v.project_id = issues.project_id)
+     WHERE version_id IS NULL`
+  );
   // Projects without stages (all projects before this change) get the original four.
   const [noStages] = await pool.query(
     'SELECT p.id FROM projects p WHERE NOT EXISTS (SELECT 1 FROM project_stages s WHERE s.project_id = p.id)'
@@ -149,10 +250,11 @@ async function migrate(dbName) {
   // There must always be at least one active Super Admin; promote the oldest active user if none exists.
   const [[{ admins }]] = await pool.query("SELECT COUNT(*) AS admins FROM users WHERE role = 'super_admin' AND status = 'active'");
   if (!admins) {
-    await pool.query("UPDATE users SET role = 'super_admin' WHERE status = 'active' ORDER BY id LIMIT 1");
+    const [[oldest]] = await pool.query("SELECT id FROM users WHERE status = 'active' ORDER BY id LIMIT 1");
+    if (oldest) await pool.query("UPDATE users SET role = 'super_admin' WHERE id = ?", [oldest.id]);
   }
   // Super Admins work across all clients, so they are never members of one.
-  await pool.query("DELETE tm FROM team_members tm JOIN users u ON u.id = tm.user_id WHERE u.role = 'super_admin'");
+  await pool.query("DELETE FROM team_members WHERE user_id IN (SELECT id FROM users WHERE role = 'super_admin')");
   await fixProjectLeads(pool);
 }
 
@@ -161,12 +263,13 @@ const defaultEmployeeCode = (id) => `EMP${String(id).padStart(4, '0')}`;
 // A project lead must be an active Team Lead or Manager who belongs to the project's client.
 // Called after people change role, status or clients; clears leads that are no longer valid.
 async function fixProjectLeads(db, userIds) {
-  const only = userIds?.length ? 'AND u.id IN (?)' : '';
+  const only = userIds?.length ? 'AND lead_id IN (?)' : '';
   await db.query(
-    `UPDATE projects p JOIN users u ON u.id = p.lead_id
-     SET p.lead_id = NULL
-     WHERE (u.status <> 'active' OR u.role NOT IN ('manager', 'team_lead') OR p.team_id IS NULL
-            OR NOT EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = p.team_id AND tm.user_id = u.id)) ${only}`,
+    `UPDATE projects SET lead_id = NULL
+     WHERE lead_id IS NOT NULL ${only}
+       AND (team_id IS NULL OR NOT EXISTS (
+         SELECT 1 FROM users u JOIN team_members tm ON tm.user_id = u.id
+         WHERE u.id = projects.lead_id AND u.status = 'active' AND u.role IN ('manager', 'team_lead') AND tm.team_id = projects.team_id))`,
     userIds?.length ? [userIds] : []
   );
 }

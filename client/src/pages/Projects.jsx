@@ -6,6 +6,7 @@ import { useTeams, useUsers } from '../hooks.js';
 import { Avatar, Modal } from '../components/Bits.jsx';
 import StageEditor, { withUids } from '../components/StageEditor.jsx';
 import { DEFAULT_STAGES } from '../constants.js';
+import { newVersionDraft, VersionFields } from '../components/VersionsSettings.jsx';
 
 function suggestKey(name) {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(Boolean);
@@ -23,6 +24,7 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
   const [description, setDescription] = useState('');
   const [leadId, setLeadId] = useState('');
   const [stages, setStages] = useState(() => withUids(DEFAULT_STAGES));
+  const [version, setVersion] = useState(() => newVersionDraft()); // first version (sprint): Version 1, two weeks from today
   const [error, setError] = useState('');
   const people = useUsers(teamId);
   const leads = people.filter((u) => u.role === 'team_lead' || u.role === 'manager');
@@ -41,6 +43,7 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
             team_id: Number(teamId),
             lead_id: leadId ? Number(leadId) : null,
             stages: stages.map(({ name: n, category }) => ({ name: n, category })),
+            version,
           },
         })
       );
@@ -98,7 +101,8 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
           />
           <span className="muted small hint">
             A short, unique code for the project (capital letters and numbers, max 10, must start with a letter). Every
-            epic, task, bug and story gets a number with this prefix, e.g. {key || 'KEY'}-1, {key || 'KEY'}-2. It is filled
+            epic, story, task and bug gets an ID with this prefix and a letter for its type: {key || 'KEY'}-E1 (epic),{' '}
+            {key || 'KEY'}-S2 (story), {key || 'KEY'}-T3 (task), {key || 'KEY'}-B4 (bug). It is filled
             in from the name automatically and cannot be changed later.
           </span>
         </label>
@@ -118,6 +122,14 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
           </select>
           <span className="muted small hint">A Team Lead set as project lead manages all epics and tasks in this project.</span>
         </label>
+        <div className="form-section">
+          <div className="form-section-title">First version</div>
+          <p className="muted small hint">
+            The period the first epics, stories, tasks and bugs are planned for (like a sprint). Add more versions later in
+            Project settings.
+          </p>
+          <VersionFields value={version} onChange={setVersion} />
+        </div>
         <div className="form-section">
           <div className="form-section-title">Stages</div>
           <StageEditor stages={stages} onChange={setStages} />

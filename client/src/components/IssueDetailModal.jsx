@@ -20,7 +20,7 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
   const [linkCandidates, setLinkCandidates] = useState(null);
   const [creatingChild, setCreatingChild] = useState(false);
   const [epicsVersion, setEpicsVersion] = useState(0);
-  const epics = useEpics(issue?.project_id, epicsVersion);
+  const epics = useEpics(issue?.project_id, epicsVersion, issue?.version_id); // epics of the same version
   const users = useUsers(issue?.project_team_id); // assignees come from the project's client
 
   const reload = useCallback(() => {
@@ -120,11 +120,18 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
 
   const showLinkPicker = async () => {
     try {
-      const all = await api(`/projects/${issue.project_id}/issues`);
+      const all = await api(`/projects/${issue.project_id}/issues?version=${issue.version_id}`); // same version only
       setLinkCandidates(all.filter((i) => i.type !== 'epic' && i.epic_id !== issue.id));
     } catch (e) {
       setError(e.message);
     }
+  };
+
+  // Super Admins and Managers move work to another version. An epic takes its tasks along.
+  const moveToVersion = async (versionId) => {
+    const target = issue.versions.find((v) => v.id === versionId);
+    if (isEpic && issue.child_count && !window.confirm(`Move ${issue.key} and its ${issue.child_count} task(s) to ${target?.name}?`)) return;
+    if (await update({ version_id: versionId })) reload();
   };
 
   const canEdit = !!issue?.can_edit;
@@ -374,6 +381,24 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
                   ))}
                 </select>
               </label>
+              <label>
+                Version
+                <select
+                  value={issue.version_id || ''}
+                  disabled={!issue.can_move_version || (!isEpic && !!issue.epic_id)}
+                  title={issue.can_move_version ? '' : "Only a Super Admin or this client's Manager can move tasks to another version"}
+                  onChange={(e) => moveToVersion(Number(e.target.value))}
+                >
+                  {(issue.versions || []).map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {issue.can_move_version && !isEpic && issue.epic_id && (
+                <span className="muted small hint">Moves with its epic {issue.epic_key}.</span>
+              )}
               {!isEpic && (
                 <label>
                   Epic
@@ -437,6 +462,7 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
           users={users}
           defaultType="story"
           defaultEpicId={issue.id}
+          versionId={issue.version_id}
           canManage={canManage}
           childOfEpic
           onClose={() => setCreatingChild(false)}

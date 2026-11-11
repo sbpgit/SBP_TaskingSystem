@@ -30,15 +30,28 @@ CREATE TABLE IF NOT EXISTS projects (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Each project's own stages (Board columns), in order. Super Admins and the client's Managers edit them.
--- category: todo = not started, in_progress = being worked on, done = finished.
+-- category: todo = not started, in_progress = being worked on, in_review = in review/testing, done = finished.
 CREATE TABLE IF NOT EXISTS project_stages (
   id INT AUTO_INCREMENT PRIMARY KEY,
   project_id INT NOT NULL,
   stage_key VARCHAR(40) NOT NULL,
   name VARCHAR(40) NOT NULL,
-  category ENUM('todo','in_progress','done') NOT NULL DEFAULT 'in_progress',
+  category ENUM('todo','in_progress','in_review','done') NOT NULL DEFAULT 'in_progress',
   position INT NOT NULL DEFAULT 0,
   UNIQUE KEY uniq_project_stage (project_id, stage_key),
+  FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Versions: time-boxed releases/sprints of a project. Every task (issues.version_id, added by migrateCommon) belongs to one.
+CREATE TABLE IF NOT EXISTS project_versions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  project_id INT NOT NULL,
+  name VARCHAR(60) NOT NULL,
+  goal TEXT,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uniq_project_version (project_id, name),
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 

@@ -72,6 +72,9 @@ export default function EmployeeDetail() {
             {emp.designation && <span>{emp.designation}</span>}
             <RoleBadge role={emp.role} />
             <EmployeeStatus status={emp.status} />
+            {(isSuperAdmin || user.role === 'manager' || user.role === 'team_lead' || user.id === emp.id) && (
+              <Link to={`/reports/people/${emp.id}`}>📊 View report</Link>
+            )}
           </div>
         </div>
       </div>

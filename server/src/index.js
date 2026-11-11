@@ -14,6 +14,7 @@ app.use('/api/users', requireAuth, require('./routes/users'));
 app.use('/api/employees', requireAuth, require('./routes/employees'));
 app.use('/api/teams', requireAuth, require('./routes/teams'));
 app.use('/api/projects', requireAuth, require('./routes/projects'));
+app.use('/api/reports', requireAuth, require('./routes/reports'));
 app.use('/api', requireAuth, require('./routes/issues'));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
@@ -32,11 +33,15 @@ if (!process.env.JWT_SECRET) {
 }
 
 initDb()
-  .then(() => {
-    app.listen(PORT, () => console.log(`API server running on http://localhost:${PORT}`));
+  .then((db) => {
+    app.listen(PORT, () => console.log(`API server running on http://localhost:${PORT} (database: ${db.dialect})`));
   })
   .catch((err) => {
-    console.error('Failed to connect to MySQL. Check DB_* values in server/.env');
+    console.error(
+      (process.env.DB_CLIENT || 'sqlite') === 'mysql'
+        ? 'Failed to connect to MySQL. Check DB_* values in server/.env'
+        : 'Failed to open the SQLite database. Check SQLITE_FILE in server/.env'
+    );
     console.error(err.message);
     process.exit(1);
   });

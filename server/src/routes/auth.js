@@ -4,6 +4,10 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const { sendMail, emailConfigured } = require('../mailer');
 const { getPool, defaultEmployeeCode } = require('../db');
+const { sqlDateTime } = require('../sqlite');
+
+// 'YYYY-MM-DD HH:MM:SS' (local time, as stored) -> milliseconds.
+const parseDateTime = (s) => new Date(String(s).replace(' ', 'T')).getTime();
 const { requireAuth, loadUser } = require('../middleware/auth');
 
 const router = express.Router();
@@ -83,19 +87,17 @@ router.post('/forgot-password', async (req, res) => {
     return res.status(403).json({ error: 'This account has been deactivated. Contact your Super Admin.' });
   }
 
-  const [[recent]] = await db.query(
-    'SELECT TIMESTAMPDIFF(SECOND, created_at, NOW()) AS age FROM password_resets WHERE user_id = ?',
-    [row.id]
-  );
-  if (recent && recent.age < RESET_RESEND_SECONDS) {
-    return res.status(429).json({ error: `A code was just sent. Wait ${RESET_RESEND_SECONDS - recent.age} seconds before asking again.` });
+  const [[recent]] = await db.query('SELECT created_at FROM password_resets WHERE user_id = ?', [row.id]);
+  const age = recent ? Math.floor((Date.now() - parseDateTime(recent.created_at)) / 1000) : Infinity;
+  if (age < RESET_RESEND_SECONDS) {
+    return res.status(429).json({ error: `A code was just sent. Wait ${RESET_RESEND_SECONDS - age} seconds before asking again.` });
   }
 
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   await db.query(
     `REPLACE INTO password_resets (user_id, code_hash, expires_at, attempts, created_at)
-     VALUES (?, ?, NOW() + INTERVAL ? MINUTE, 0, NOW())`,
-    [row.id, await bcrypt.hash(code, 10), RESET_MINUTES]
+     VALUES (?, ?, ?, 0, ?)`,
+    [row.id, await bcrypt.hash(code, 10), sqlDateTime(new Date(Date.now() + RESET_MINUTES * 60000)), sqlDateTime()]
   );
   try {
     await sendMail({
@@ -123,12 +125,12 @@ router.post('/reset-password', async (req, res) => {
 
   const db = getPool();
   const [[row]] = await db.query(
-    `SELECT u.id, r.code_hash, r.attempts, r.expires_at > NOW() AS valid
+    `SELECT u.id, r.code_hash, r.attempts, r.expires_at
      FROM users u LEFT JOIN password_resets r ON r.user_id = u.id WHERE u.email = ?`,
     [email]
   );
   if (!row) return res.status(404).json({ error: NO_ACCOUNT });
-  if (!row.code_hash || !row.valid || row.attempts >= RESET_MAX_ATTEMPTS) {
+  if (!row.code_hash || parseDateTime(row.expires_at) <= Date.now() || row.attempts >= RESET_MAX_ATTEMPTS) {
     return res.status(400).json({ error: BAD_CODE });
   }
   if (!(await bcrypt.compare(code, row.code_hash))) {

@@ -2,3 +2,5 @@ node_modules/
 dist/
 .env
 *.log
+# Local SQLite database
+server/data/

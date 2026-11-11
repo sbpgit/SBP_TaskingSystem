@@ -18,12 +18,15 @@ export default function CreateIssueModal({
   defaultType = 'task',
   defaultEpicId = '',
   childOfEpic = false, // created from an epic: type cannot be epic and the epic is fixed
+  versionId = null, // the version (sprint) it goes into; a task in an epic always goes into the epic's version
   onClose,
   onCreated,
 }) {
   const { user } = useAuth();
-  const epics = useEpics(projectId);
-  const stages = useProject(projectId).project?.stages || [];
+  const epics = useEpics(projectId, 0, versionId);
+  const project = useProject(projectId).project;
+  const stages = project?.stages || [];
+  const version = project?.versions?.find((v) => v.id === Number(versionId));
   const typeAllowed = (t) =>
     canManage ? t !== 'epic' || !childOfEpic : user.role === 'member' ? MEMBER_TYPES.includes(t) : t !== 'epic';
   const [form, setForm] = useState({
@@ -58,6 +61,7 @@ export default function CreateIssueModal({
           ...form,
           assignee_id: form.assignee_id && assignees.some((u) => String(u.id) === form.assignee_id) ? Number(form.assignee_id) : null,
           epic_id: !isEpic && form.epic_id ? Number(form.epic_id) : null,
+          version_id: versionId || undefined,
         },
       });
       onCreated(issue);
@@ -106,6 +110,11 @@ export default function CreateIssueModal({
             </label>
           )}
         </div>
+        {version && (
+          <p className="muted small hint">
+            Goes into <b>{version.name}</b>{childOfEpic ? ' with its epic' : ''}.
+          </p>
+        )}
         {isEpic && (
           <p className="muted small hint">
             An epic is a large piece of work. After creating it, add stories, tasks and bugs to it to track progress.

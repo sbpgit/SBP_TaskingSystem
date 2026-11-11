@@ -1,6 +1,7 @@
 const express = require('express');
 const { getPool, isTeamMember, seesProject } = require('../db');
-const { isDone, inCategory, getStages, stageExists, firstStage } = require('../stages');
+const { isDone, isActive, getStages, stageExists, firstStage } = require('../stages');
+const { getVersions, currentVersion, findVersion } = require('../versions');
 const {
   isSuperAdmin,
   canViewTeam,
@@ -26,6 +27,7 @@ const withPerm = (user) => (issue) =>
     can_change_structure: canManageProjectIssues(user, projectOf(issue)),
     can_moderate: canManageProject(user, projectOf(issue)),
     can_create_child: issue.type === 'epic' && canCreateIssue(user, projectOf(issue), 'task'),
+    can_move_version: canManageProject(user, projectOf(issue)), // Super Admin / client Manager
   };
 const NO_ACCESS = 'This task belongs to another client';
 const NO_EDIT = 'Only the assignee, the creator, the Team Lead of this project/epic or a Manager can edit this task';
@@ -35,23 +37,29 @@ const BAD_STAGE = 'That stage does not exist in this project';
 const TYPES = ['task', 'bug', 'story', 'epic'];
 const PRIORITIES = ['lowest', 'low', 'medium', 'high', 'highest'];
 
+// Task IDs show the type: <PROJECT>-<letter><number>, e.g. VCPWEB-E1 (epic), VCPWEB-S2 (story), VCPWEB-T3 (task),
+// VCPWEB-B4 (bug). One number sequence per project keeps the number unique; the letter follows the current type.
+const typeLetter = (alias) => `CASE ${alias}.type WHEN 'epic' THEN 'E' WHEN 'story' THEN 'S' WHEN 'bug' THEN 'B' ELSE 'T' END`;
+const issueKey = (alias) => `CONCAT(p.project_key, '-', ${typeLetter(alias)}, ${alias}.number)`;
+
 const ISSUE_SELECT = `
   SELECT i.id, i.project_id, p.name AS project_name, p.team_id AS project_team_id, p.lead_id AS project_lead_id,
-         i.number, CONCAT(p.project_key, '-', i.number) AS \`key\`,
+         i.number, ${issueKey('i')} AS \`key\`,
          i.title, i.description, i.type, i.status, st.name AS status_name, st.category AS status_category,
          st.position AS status_position, i.priority, i.position, i.due_date,
          i.assignee_id, a.name AS assignee_name,
          i.reporter_id, r.name AS reporter_name,
-         i.created_at, i.updated_at,
+         i.created_at, i.updated_at, i.version_id, v.name AS version_name,
          (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id) AS comment_count,
-         i.epic_id, CONCAT(p.project_key, '-', e.number) AS epic_key, e.title AS epic_title, e.assignee_id AS epic_assignee_id,
+         i.epic_id, ${issueKey('e')} AS epic_key, e.title AS epic_title, e.assignee_id AS epic_assignee_id,
          (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id) AS child_count,
          (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id AND ${isDone('ch')}) AS child_done,
-         (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id AND ${inCategory('ch', 'in_progress')}) AS child_active
+         (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id AND ${isActive('ch')}) AS child_active
   FROM issues i
   JOIN projects p ON p.id = i.project_id
   LEFT JOIN project_stages st ON st.project_id = i.project_id AND st.stage_key = i.status
   LEFT JOIN issues e ON e.id = i.epic_id
+  LEFT JOIN project_versions v ON v.id = i.version_id
   LEFT JOIN users a ON a.id = i.assignee_id
   LEFT JOIN users r ON r.id = i.reporter_id`;
 
@@ -77,14 +85,26 @@ function validate(body, { partial }) {
 }
 
 // Returns an error message if `epicId` cannot be used as the epic of an issue in `projectId`.
-async function checkEpic(db, epicId, projectId, selfId) {
+// With `versionId`, the epic must also be in that version (an epic and its tasks always share a version).
+async function checkEpic(db, epicId, projectId, selfId, versionId) {
   if (!epicId) return null;
   if (selfId && Number(epicId) === Number(selfId)) return 'A task cannot be its own epic';
-  const [rows] = await db.query('SELECT type, project_id FROM issues WHERE id = ?', [epicId]);
+  const [rows] = await db.query(
+    'SELECT i.type, i.project_id, i.version_id, v.name AS version_name FROM issues i LEFT JOIN project_versions v ON v.id = i.version_id WHERE i.id = ?',
+    [epicId]
+  );
   if (!rows.length) return 'Epic not found';
   if (rows[0].type !== 'epic') return 'The selected task is not an epic';
   if (Number(rows[0].project_id) !== Number(projectId)) return 'The epic must be in the same project';
+  if (versionId && Number(rows[0].version_id) !== Number(versionId)) {
+    return `That epic is in version "${rows[0].version_name}". Choose an epic of this task's version, or move the task first.`;
+  }
   return null;
+}
+
+async function epicVersion(db, epicId) {
+  const [[row]] = await db.query('SELECT version_id FROM issues WHERE id = ?', [epicId]);
+  return row?.version_id ?? null;
 }
 
 // Work can only be assigned to active members of the project's client.
@@ -105,13 +125,19 @@ router.get('/projects/:projectId/issues', async (req, res) => {
   if (!canViewTeam(req.user, project.team_id)) return res.status(403).json({ error: 'This project belongs to another client' });
   if (!(await seesProject(db, req.user, project.id))) return res.status(403).json({ error: 'You have no tasks in this project' });
 
-  const { search, status, type, priority, assignee, epic } = req.query;
+  const { search, status, type, priority, assignee, epic, version } = req.query;
   const where = ['i.project_id = ?'];
   const values = [project.id];
+  if (version) { where.push('i.version_id = ?'); values.push(version); }
 
   if (search) {
-    where.push("(i.title LIKE ? OR i.description LIKE ? OR CONCAT(p.project_key, '-', i.number) = ?)");
-    values.push(`%${search}%`, `%${search}%`, String(search).toUpperCase());
+    // Also finds a task by ID: VCPWEB-T12 or T12, or by the old style VCPWEB-12.
+    const q = String(search).trim().toUpperCase();
+    where.push(
+      `(i.title LIKE ? OR i.description LIKE ? OR ${issueKey('i')} = ? OR CONCAT(${typeLetter('i')}, i.number) = ?
+        OR CONCAT(p.project_key, '-', i.number) = ?)`
+    );
+    values.push(`%${search}%`, `%${search}%`, q, q, q);
   }
   if (status) { where.push('i.status = ?'); values.push(status); }
   if (type) { where.push('i.type = ?'); values.push(type); }
@@ -178,7 +204,16 @@ router.post('/projects/:projectId/issues', async (req, res) => {
   const status = body.status || (await firstStage(db, project.id));
   if (!status || !(await stageExists(db, project.id, status))) return res.status(400).json({ error: BAD_STAGE });
 
+  // Version: a task in an epic goes into the epic's version; otherwise the chosen one, else the current one.
+  let versionId;
+  if (epicId) versionId = await epicVersion(db, epicId);
+  else if (body.version_id) {
+    if (!(await findVersion(db, project.id, body.version_id))) return res.status(400).json({ error: 'That version does not exist in this project' });
+    versionId = Number(body.version_id);
+  } else versionId = currentVersion(await getVersions(db, project.id))?.id ?? null;
+
   const conn = await db.getConnection();
+  let result;
   try {
     await conn.beginTransaction();
     await conn.query('SELECT id FROM projects WHERE id = ? FOR UPDATE', [project.id]);
@@ -188,23 +223,24 @@ router.post('/projects/:projectId/issues', async (req, res) => {
       'SELECT COALESCE(MAX(position), -1) AS maxPos FROM issues WHERE project_id = ? AND status = ?',
       [project.id, status]
     );
-    const [result] = await conn.query(
-      `INSERT INTO issues (project_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id, position, due_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [result] = await conn.query(
+      `INSERT INTO issues (project_id, version_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id, position, due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        project.id, epicId, number, body.title.trim(), body.description || null,
+        project.id, versionId, epicId, number, body.title.trim(), body.description || null,
         body.type || 'task', status, body.priority || 'medium',
         body.assignee_id || null, req.user.id, maxPos + 1, body.due_date || null,
       ]
     );
     await conn.commit();
-    res.status(201).json(withPerm(req.user)(await fetchIssue(db, result.insertId)));
   } catch (err) {
     await conn.rollback();
     throw err;
   } finally {
     conn.release();
   }
+  // Read back after release: with SQLite, other queries wait until the connection is released.
+  res.status(201).json(withPerm(req.user)(await fetchIssue(db, result.insertId)));
 });
 
 router.get('/issues/:id', async (req, res) => {
@@ -222,13 +258,14 @@ router.get('/issues/:id', async (req, res) => {
   if (issue.type === 'epic') {
     const [rows] = await db.query(
       `${ISSUE_SELECT} WHERE i.epic_id = ?
-       ORDER BY FIELD(st.category, 'in_progress', 'todo', 'done'), st.position, i.number`,
+       ORDER BY FIELD(st.category, 'in_review', 'in_progress', 'todo', 'done'), st.position, i.number`,
       [issue.id]
     );
     children = rows.map(withPerm(req.user));
   }
   const stages = await getStages(db, issue.project_id);
-  res.json({ ...withPerm(req.user)(issue), comments, children, stages });
+  const versions = await getVersions(db, issue.project_id);
+  res.json({ ...withPerm(req.user)(issue), comments, children, stages, versions });
 });
 
 router.patch('/issues/:id', async (req, res) => {
@@ -261,11 +298,28 @@ router.patch('/issues/:id', async (req, res) => {
     return res.status(403).json({ error: 'Team Members can use only the Task and Bug types' });
   }
 
+  // Moving work to another version is reserved for Super Admins and the client's Managers.
+  // A task in an epic moves with its epic; moving an epic moves all its tasks.
+  let newVersion = existing.version_id;
+  if (body.version_id !== undefined && Number(body.version_id) !== Number(existing.version_id)) {
+    if (!canManageProject(req.user, projectOf(existing))) {
+      return res.status(403).json({ error: "Only a Super Admin or this client's Manager can move tasks to another version" });
+    }
+    if (!(await findVersion(db, existing.project_id, body.version_id))) {
+      return res.status(400).json({ error: 'That version does not exist in this project' });
+    }
+    const staysInEpic = newType !== 'epic' && (body.epic_id === undefined ? existing.epic_id : body.epic_id);
+    if (staysInEpic) {
+      return res.status(400).json({ error: `This task is part of epic ${existing.epic_key}. Move the epic, or take the task out of the epic first.` });
+    }
+    newVersion = Number(body.version_id);
+  }
+
   // Epics cannot be nested: an epic never has an epic of its own.
   if (newType === 'epic') {
     if (existing.epic_id || body.epic_id) body.epic_id = null;
   } else if (body.epic_id) {
-    const epicError = await checkEpic(db, body.epic_id, existing.project_id, existing.id);
+    const epicError = await checkEpic(db, body.epic_id, existing.project_id, existing.id, newVersion);
     if (epicError) return res.status(400).json({ error: epicError });
   }
 
@@ -284,8 +338,16 @@ router.patch('/issues/:id', async (req, res) => {
     fields.push(`${f} = ?`);
     values.push(v);
   }
+  if (newVersion !== existing.version_id) {
+    fields.push('version_id = ?');
+    values.push(newVersion);
+  }
   if (fields.length) {
     await db.query(`UPDATE issues SET ${fields.join(', ')} WHERE id = ?`, [...values, req.params.id]);
+  }
+  // An epic's tasks always follow it to its version.
+  if (newType === 'epic' && newVersion !== existing.version_id) {
+    await db.query('UPDATE issues SET version_id = ? WHERE epic_id = ?', [newVersion, existing.id]);
   }
   // An epic changed into another type no longer groups issues.
   if (existing.type === 'epic' && newType !== 'epic') {
@@ -309,9 +371,10 @@ router.patch('/issues/:id/move', async (req, res) => {
   try {
     await conn.beginTransaction();
     await conn.query('SELECT id FROM issues WHERE id = ? FOR UPDATE', [issue.id]);
+    // The Board shows one version, so positions count within that version's column.
     const [column] = await conn.query(
-      'SELECT id FROM issues WHERE project_id = ? AND status = ? AND id <> ? ORDER BY position ASC, id DESC',
-      [issue.project_id, status, issue.id]
+      'SELECT id FROM issues WHERE project_id = ? AND version_id = ? AND status = ? AND id <> ? ORDER BY position ASC, id DESC',
+      [issue.project_id, issue.version_id, status, issue.id]
     );
     const ids = column.map((r) => r.id);
     const idx = Math.max(0, Math.min(Number.isInteger(position) ? position : ids.length, ids.length));

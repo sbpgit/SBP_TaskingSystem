@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { formatDate, useProject, useUsers } from '../hooks.js';
+import { formatDate, useProject, useUsers, useVersion } from '../hooks.js';
 import { Avatar, EpicProgress, PriorityIcon, StatusPill } from '../components/Bits.jsx';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
+import VersionBar from '../components/VersionBar.jsx';
 
 export default function Epics() {
   const { projectId } = useParams();
-  const { project } = useProject(projectId);
+  const { project, reload: reloadProject } = useProject(projectId);
+  const [version, selectVersion] = useVersion(project);
+  const versionId = version?.id;
   const users = useUsers(project?.team_id);
   const [epics, setEpics] = useState(null);
   const [unassignedCount, setUnassignedCount] = useState(0);
@@ -18,14 +21,16 @@ export default function Epics() {
   const [showDone, setShowDone] = useState(true);
 
   const load = useCallback(() => {
-    Promise.all([api(`/projects/${projectId}/issues?type=epic`), api(`/projects/${projectId}/issues?epic=none`)])
+    if (!versionId) return;
+    const v = `version=${versionId}`;
+    Promise.all([api(`/projects/${projectId}/issues?type=epic&${v}`), api(`/projects/${projectId}/issues?epic=none&${v}`)])
       .then(([eps, loose]) => {
         setEpics(eps);
         setUnassignedCount(loose.filter((i) => i.status_category !== 'done').length);
         setError('');
       })
       .catch((e) => setError(e.message));
-  }, [projectId]);
+  }, [projectId, versionId]);
   useEffect(load, [load]);
 
   const shown = (epics || []).filter((e) => showDone || e.status_category !== 'done');
@@ -43,9 +48,10 @@ export default function Epics() {
         )}
       </div>
       <p className="muted">
-        Every project is split into epics, and each epic groups its stories, tasks and bugs. Progress is based on how many child tasks are done.
-        {unassignedCount > 0 && ` ${unassignedCount} open task${unassignedCount === 1 ? ' is' : 's are'} in this project but not in any epic.`}
+        Each version of the project is split into epics, and each epic groups its stories, tasks and bugs. Progress is based on how many child tasks are done.
+        {unassignedCount > 0 && ` ${unassignedCount} open task${unassignedCount === 1 ? ' is' : 's are'} in this version but not in any epic.`}
       </p>
+      <VersionBar project={project} version={version} onSelect={selectVersion} />
       <div className="toolbar">
         <label className="inline-check">
           <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Show completed epics
@@ -56,7 +62,7 @@ export default function Epics() {
         <p className="muted">Loading…</p>
       ) : shown.length === 0 ? (
         <div className="empty">
-          <p>No epics yet.</p>
+          <p>No epics in {version?.name || 'this version'} yet.</p>
           {project?.can_manage_issues && (
             <button className="btn btn-primary" onClick={() => setCreating(true)}>
               Create the first epic
@@ -96,10 +102,12 @@ export default function Epics() {
           users={users}
           canManage={!!project?.can_manage_issues}
           defaultType="epic"
+          versionId={versionId}
           onClose={() => setCreating(false)}
           onCreated={(epic) => {
             setCreating(false);
             load();
+            reloadProject();
             setSelected(epic.id);
           }}
         />
@@ -110,6 +118,7 @@ export default function Epics() {
           onClose={() => {
             setSelected(null);
             load();
+            reloadProject();
           }}
         />
       )}

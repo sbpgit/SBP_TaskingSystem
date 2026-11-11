@@ -3,12 +3,13 @@
 export const DEFAULT_STAGES = [
   { name: 'To Do', category: 'todo' },
   { name: 'In Progress', category: 'in_progress' },
-  { name: 'In Review', category: 'in_progress' },
+  { name: 'In Review', category: 'in_review' },
   { name: 'Done', category: 'done' },
 ];
 export const STAGE_CATEGORIES = [
   { value: 'todo', label: 'Not started' },
   { value: 'in_progress', label: 'In progress' },
+  { value: 'in_review', label: 'In review' },
   { value: 'done', label: 'Done' },
 ];
 

@@ -34,7 +34,12 @@ export default function IssueTable({ issues, onSelect, showProject }) {
             <td>
               {i.epic_title ? <EpicChip title={i.epic_title} epicKey={i.epic_key} /> : <span className="muted">—</span>}
             </td>
-            {showProject && <td>{i.key.split('-')[0]}</td>}
+            {showProject && (
+              <td>
+                {i.key.split('-')[0]}
+                {i.version_name && <div className="muted small">{i.version_name}</div>}
+              </td>
+            )}
             <td>
               <StatusPill category={i.status_category} label={i.status_name || i.status} />
             </td>

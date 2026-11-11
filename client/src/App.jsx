@@ -14,6 +14,9 @@ import Employees from './pages/Employees.jsx';
 import EmployeeDetail from './pages/EmployeeDetail.jsx';
 import Teams from './pages/Teams.jsx';
 import TeamDetail from './pages/TeamDetail.jsx';
+import Reports from './pages/Reports.jsx';
+import ProjectReport from './pages/ProjectReport.jsx';
+import EmployeeReport from './pages/EmployeeReport.jsx';
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -51,6 +54,10 @@ export default function App() {
         <Route path="/projects/:projectId/backlog" element={<Backlog />} />
         <Route path="/projects/:projectId/epics" element={<Epics />} />
         <Route path="/projects/:projectId/settings" element={<ProjectSettings />} />
+        <Route path="/projects/:projectId/reports" element={<ProjectReport />} />
+        <Route path="/reports" element={<Reports />} />
+        <Route path="/reports/people/me" element={<EmployeeReport />} />
+        <Route path="/reports/people/:userId" element={<EmployeeReport />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

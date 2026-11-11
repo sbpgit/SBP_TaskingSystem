@@ -6,6 +6,8 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const { initDb, fixProjectLeads, setUserTeams } = require('./db');
 const { DEFAULT_STAGES, insertStages } = require('./stages');
+const { sqlDateTime } = require('./sqlite');
+const { insertVersion } = require('./versions');
 
 const PASSWORD = 'password123';
 
@@ -303,6 +305,9 @@ const COMMENTS = {
 const priorityFor = (type, i) =>
   type === 'bug' ? (i % 2 ? 'high' : 'highest') : type === 'story' ? (i % 2 ? 'medium' : 'high') : i % 2 ? 'low' : 'medium';
 
+// Local date-time `days` days ago, as stored in created_at / updated_at.
+const daysAgo = (days) => sqlDateTime(new Date(Date.now() - days * 86400000));
+
 const dateOffset = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -320,9 +325,14 @@ async function run() {
   // Teams
   const teamIds = {};
   for (const [name, description] of TEAMS) {
-    await db.query('INSERT INTO teams (name, description) VALUES (?, ?) ON DUPLICATE KEY UPDATE description = VALUES(description)', [name, description]);
     const [[t]] = await db.query('SELECT id FROM teams WHERE name = ?', [name]);
-    teamIds[name] = t.id;
+    if (t) {
+      await db.query('UPDATE teams SET description = ? WHERE id = ?', [description, t.id]);
+      teamIds[name] = t.id;
+    } else {
+      const [r] = await db.query('INSERT INTO teams (name, description) VALUES (?, ?)', [name, description]);
+      teamIds[name] = r.insertId;
+    }
   }
 
   // Employees (upsert by email; keeps the password of existing accounts)
@@ -332,14 +342,21 @@ async function run() {
     const code = `SBP${String(1001 + i)}`;
     // Free the code if an unrelated account holds it.
     await db.query('UPDATE users SET employee_code = NULL WHERE employee_code = ? AND email <> ?', [code, email]);
-    await db.query(
-      `INSERT INTO users (name, email, password_hash, role, employee_code, phone, designation, department, status, joined_on)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE name = VALUES(name), role = VALUES(role), employee_code = VALUES(employee_code),
-         phone = VALUES(phone), designation = VALUES(designation), department = VALUES(department),
-         status = VALUES(status), joined_on = VALUES(joined_on)`,
-      [name, email, hash, role, code, `+91 98450 ${String(20001 + i)}`, designation, department, status, dateOffset(-joined)]
-    );
+    const details = [name, role, code, `+91 98450 ${String(20001 + i)}`, designation, department, status, dateOffset(-joined)];
+    const [[existing]] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
+    if (existing) {
+      await db.query(
+        `UPDATE users SET name = ?, role = ?, employee_code = ?, phone = ?, designation = ?, department = ?, status = ?, joined_on = ?
+         WHERE id = ?`,
+        [...details, existing.id]
+      );
+    } else {
+      await db.query(
+        `INSERT INTO users (name, role, employee_code, phone, designation, department, status, joined_on, email, password_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [...details, email, hash]
+      );
+    }
     const [[u]] = await db.query('SELECT id FROM users WHERE email = ?', [email]);
     ids[key] = u.id;
     await setUserTeams(db, u.id, [].concat(team || []).map((t) => teamIds[t]));
@@ -354,11 +371,19 @@ async function run() {
   for (const [pIdx, p] of PROJECTS.entries()) {
     const teamId = teamIds[p.team];
     const [res] = await db.query(
-      'INSERT INTO projects (project_key, name, description, team_id, lead_id, created_at) VALUES (?, ?, ?, ?, ?, NOW() - INTERVAL ? DAY)',
-      [p.key, p.name, p.description, teamId, ids[p.lead], 90 - pIdx]
+      'INSERT INTO projects (project_key, name, description, team_id, lead_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [p.key, p.name, p.description, teamId, ids[p.lead], daysAgo(90 - pIdx)]
     );
     const projectId = res.insertId;
     await insertStages(db, projectId, DEFAULT_STAGES);
+    // Three two-week versions: finished epics in Version 1, current work in Version 2, not started in Version 3.
+    const versionFor = {};
+    for (const [n, status, from] of [[1, 'done', -21], [2, 'in_progress', -7], [3, 'todo', 7]]) {
+      versionFor[status] = await insertVersion(db, projectId, {
+        name: `Version ${n}`, start_date: dateOffset(from), end_date: dateOffset(from + 13),
+        goal: n === 2 ? `Current sprint of ${p.name}.` : null,
+      });
+    }
     const manager = Object.keys(emp).find((k) => emp[k].teams.includes(p.team) && emp[k].role === 'manager');
     // People who pick up child tasks: active Team Leads and Members of the client.
     const workers = Object.keys(emp).filter(
@@ -371,25 +396,25 @@ async function run() {
       number += 1;
       positions[f.status] = (positions[f.status] ?? -1) + 1;
       const [r] = await db.query(
-        `INSERT INTO issues (project_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id,
+        `INSERT INTO issues (project_id, version_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id,
                              position, due_date, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW() - INTERVAL ? DAY, NOW() - INTERVAL ? DAY)`,
-        [projectId, f.epicId || null, number, f.title, f.description || null, f.type, f.status, f.priority,
-          f.assignee ? ids[f.assignee] : null, ids[f.reporter], positions[f.status], f.due, f.created, f.updated]
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [projectId, f.versionId, f.epicId || null, number, f.title, f.description || null, f.type, f.status, f.priority,
+          f.assignee ? ids[f.assignee] : null, ids[f.reporter], positions[f.status], f.due, daysAgo(f.created), daysAgo(f.updated)]
       );
       issueTotal += 1;
       return r.insertId;
     };
-    const comment = async (issueId, author, daysAgo, body) => {
-      await db.query('INSERT INTO comments (issue_id, user_id, body, created_at) VALUES (?, ?, ?, NOW() - INTERVAL ? DAY)', [
-        issueId, ids[author], body, daysAgo,
+    const comment = async (issueId, author, daysBack, body) => {
+      await db.query('INSERT INTO comments (issue_id, user_id, body, created_at) VALUES (?, ?, ?, ?)', [
+        issueId, ids[author], body, daysAgo(daysBack),
       ]);
       commentTotal += 1;
     };
 
     for (const [eIdx, [title, assignee, status, description, children]] of p.epics.entries()) {
       const epicId = await insertIssue({
-        type: 'epic', title, description, status, priority: eIdx === 0 ? 'high' : 'medium', assignee,
+        type: 'epic', versionId: versionFor[status], title, description, status, priority: eIdx === 0 ? 'high' : 'medium', assignee,
         reporter: manager, due: status === 'done' ? null : dateOffset(status === 'todo' ? 50 + eIdx * 10 : 25 + pIdx),
         created: 60 - eIdx * 10, updated: 3 + eIdx,
       });
@@ -401,7 +426,7 @@ async function run() {
         const n = rotation[p.team]++;
         const childAssignee = n % 7 === 6 ? null : workers[n % workers.length]; // a few are left unassigned
         const childId = await insertIssue({
-          epicId, type, title: childTitle, status: childStatus, priority: priorityFor(type, cIdx), assignee: childAssignee,
+          epicId, versionId: versionFor[status], type, title: childTitle, status: childStatus, priority: priorityFor(type, cIdx), assignee: childAssignee,
           reporter: assignee,
           description: type === 'bug' ? `Found during testing on the ${p.team} staging environment.` : null,
           due: childStatus === 'done' ? null : cIdx % 2 === 0 ? dateOffset(cIdx === 2 ? -2 : 7 + cIdx * 4) : null,

@@ -21,6 +21,7 @@ function ProjectSidebar({ projectId }) {
         <NavLink to={`/projects/${projectId}/board`}>▦ Board</NavLink>
         <NavLink to={`/projects/${projectId}/backlog`}>☰ Backlog</NavLink>
         <NavLink to={`/projects/${projectId}/epics`}>⚡ Epics</NavLink>
+        <NavLink to={`/projects/${projectId}/reports`}>📊 Reports</NavLink>
         <NavLink to={`/projects/${projectId}/settings`}>⚙ Project settings</NavLink>
       </nav>
     </aside>
@@ -180,6 +181,7 @@ export default function Layout() {
             Projects
           </NavLink>
           <NavLink to="/my-tasks">My tasks</NavLink>
+          <NavLink to="/reports">Reports</NavLink>
           <NavLink to="/employees">{isSuperAdmin ? 'Employees' : 'People'}</NavLink>
         </nav>
         <div className="topbar-right">

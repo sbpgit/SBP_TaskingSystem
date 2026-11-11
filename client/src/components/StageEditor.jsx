@@ -87,7 +87,7 @@ export default function StageEditor({ stages, onChange, onRemove, disabled }) {
       )}
       <p className="muted small hint">
         Stages are the Board's columns, left to right. New tasks start in the first stage. "Counts as" decides open and done
-        counts and epic progress; at least one stage must count as Done. 2 to {MAX_STAGES} stages.
+        counts and epic progress (In progress and In review both count as being worked on); at least one stage must count as Done. 2 to {MAX_STAGES} stages.
       </p>
     </div>
   );

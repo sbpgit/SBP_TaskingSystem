@@ -4,10 +4,11 @@ import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { useProject, useTeams, useUsers } from '../hooks.js';
 import StageEditor, { withUids } from '../components/StageEditor.jsx';
+import VersionsSettings from '../components/VersionsSettings.jsx';
 
 // The project's stages. Removing a stage that still has tasks asks where to move them.
 function StagesSettings({ project, onSaved }) {
-  const canManage = !!project.can_manage;
+  const canManage = !!project.can_edit_settings; // also the project's Team Lead
   const [stages, setStages] = useState(() => withUids(project.stages || []));
   const [moves, setMoves] = useState({}); // removed stage key -> uid of the stage its tasks go to
   const [msg, setMsg] = useState('');
@@ -50,7 +51,7 @@ function StagesSettings({ project, onSaved }) {
       <p className="muted small">
         {canManage
           ? 'The Board shows one column per stage. Rename, reorder, add or remove stages here.'
-          : `Only a Super Admin or a Manager of ${project.team_name || 'this client'} can change the stages.`}
+          : `Only a Super Admin, a Manager of ${project.team_name || 'this client'} or the project lead can change the stages.`}
       </p>
       {error && <div className="alert">{error}</div>}
       {msg && !changed && <div className="alert alert-ok">{msg}</div>}
@@ -100,6 +101,7 @@ export default function ProjectSettings() {
   const [error, setError] = useState('');
   const users = useUsers(form.team_id); // lead candidates come from the selected client
   const canManage = !!project?.can_manage; // Super Admin, or a Manager of this project's client
+  const canEdit = !!project?.can_edit_settings; // also the Team Lead leading this project
 
   useEffect(() => {
     if (project) {
@@ -115,7 +117,7 @@ export default function ProjectSettings() {
   // "Edit stages" on the Board links to #stages.
   const loaded = !!project;
   useEffect(() => {
-    if (loaded && hash === '#stages') document.getElementById('stages')?.scrollIntoView({ behavior: 'smooth' });
+    if (loaded && (hash === '#stages' || hash === '#versions')) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
   }, [loaded, hash]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -125,7 +127,8 @@ export default function ProjectSettings() {
     setMsg('');
     setError('');
     try {
-      const body = { name: form.name, description: form.description, lead_id: form.lead_id ? Number(form.lead_id) : null };
+      const body = { name: form.name, description: form.description };
+      if (canManage) body.lead_id = form.lead_id ? Number(form.lead_id) : null;
       if (isSuperAdmin) body.team_id = form.team_id ? Number(form.team_id) : null;
       const p = await api(`/projects/${projectId}`, { method: 'PATCH', body });
       setProject(p);
@@ -154,11 +157,20 @@ export default function ProjectSettings() {
         {project.team_name || 'No client'} / {project.name}
       </div>
       <h1>Project settings</h1>
-      {!canManage && (
-        <p className="access-note">Only a Super Admin or a Manager of {project.team_name || 'this client'} can change project settings.</p>
+      {!canEdit ? (
+        <p className="access-note">
+          Only a Super Admin, a Manager of {project.team_name || 'this client'} or the project lead can change project settings.
+        </p>
+      ) : (
+        !canManage && (
+          <p className="access-note">
+            You lead this project, so you can change its name, description and stages. Changing the lead or deleting the
+            project stays with Managers.
+          </p>
+        )
       )}
       <form className="form" onSubmit={save}>
-        <fieldset disabled={!canManage} className="plain-fieldset form">
+        <fieldset disabled={!canEdit} className="plain-fieldset form">
           {error && <div className="alert">{error}</div>}
           {msg && <div className="alert alert-ok">{msg}</div>}
           <label>
@@ -193,7 +205,7 @@ export default function ProjectSettings() {
           </label>
           <label>
             Project lead
-            <select value={form.lead_id} onChange={set('lead_id')} disabled={!form.team_id}>
+            <select value={form.lead_id} onChange={set('lead_id')} disabled={!form.team_id || !canManage}>
               <option value="">No lead</option>
               {leads.map((u) => (
                 <option key={u.id} value={u.id}>
@@ -202,17 +214,19 @@ export default function ProjectSettings() {
               ))}
             </select>
             <span className="muted small hint">
-              A Team Lead set as project lead can create, edit, assign and delete all epics and tasks in this project.
-              Project settings stay with Managers.
+              A Team Lead set as project lead can create, edit, assign and delete all epics and tasks in this project,
+              and change its name, description and stages.
             </span>
           </label>
-          {canManage && (
+          {canEdit && (
             <div className="form-actions left">
               <button className="btn btn-primary">Save changes</button>
             </div>
           )}
         </fieldset>
       </form>
+
+      <VersionsSettings project={project} onSaved={setProject} />
 
       <StagesSettings project={project} onSaved={setProject} />
 

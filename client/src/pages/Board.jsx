@@ -3,15 +3,18 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { TYPES } from '../constants.js';
-import { useProject, useUsers } from '../hooks.js';
+import { useProject, useUsers, useVersion } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, PriorityIcon, TypeIcon } from '../components/Bits.jsx';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
+import VersionBar from '../components/VersionBar.jsx';
 
 export default function Board() {
   const { projectId } = useParams();
   const { user } = useAuth();
-  const { project } = useProject(projectId);
+  const { project, reload: reloadProject } = useProject(projectId);
+  const [version, selectVersion] = useVersion(project); // the board shows one version (sprint) at a time
+  const versionId = version?.id;
   const canManage = !!project?.can_manage_issues; // Manager / Super Admin, or the project's Team Lead
   const canCreate = !!project?.can_create_issues; // everyone in the client (tasks, bugs, stories)
   const users = useUsers(project?.team_id);
@@ -28,15 +31,17 @@ export default function Board() {
   const [dropTarget, setDropTarget] = useState(null); // { status, index }
 
   const load = useCallback(() => {
-    api(`/projects/${projectId}/issues`)
+    if (!versionId) return;
+    api(`/projects/${projectId}/issues?version=${versionId}`)
       .then((data) => {
         setIssues(data);
         setError('');
       })
       .catch((e) => setError(e.message));
-  }, [projectId]);
+  }, [projectId, versionId]);
 
   useEffect(load, [load]);
+  useEffect(() => setEpicFilter(''), [versionId]); // epics belong to one version
 
   const visible = issues.filter((i) => {
     if (search && !`${i.key} ${i.title}`.toLowerCase().includes(search.toLowerCase())) return false;
@@ -115,8 +120,9 @@ export default function Board() {
         </p>
       )}
       {canManage && !project.can_manage && (
-        <p className="access-note">You lead this project, so you can create, edit, assign and delete all of its epics and tasks.</p>
+        <p className="access-note">You lead this project, so you can create, edit, assign and delete all of its epics and tasks, and change its settings and stages.</p>
       )}
+      <VersionBar project={project} version={version} onSelect={selectVersion} />
 
       <div className="toolbar">
         <input className="search" placeholder="Search this board" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -172,7 +178,7 @@ export default function Board() {
 
       {error && <div className="alert">{error}</div>}
 
-      {project?.can_manage && (
+      {project?.can_edit_settings && (
         <p className="muted small">
           {stages.length} stages · <Link to={`/projects/${projectId}/settings#stages`}>Edit stages</Link>
         </p>
@@ -270,11 +276,13 @@ export default function Board() {
           users={users}
           canManage={canManage}
           defaultStatus={creatingIn}
+          versionId={versionId}
           onClose={() => setCreatingIn(null)}
           defaultEpicId={epicFilter && epicFilter !== 'none' ? epicFilter : ''}
           onCreated={() => {
             setCreatingIn(null);
             load();
+            reloadProject(); // version task counts
           }}
         />
       )}
@@ -284,8 +292,14 @@ export default function Board() {
           onClose={() => {
             setSelected(null);
             load();
+            reloadProject();
           }}
-          onChanged={(u) => setIssues((prev) => prev.map((i) => (i.id === u.id ? { ...i, ...u } : i)))}
+          onChanged={(u) =>
+            // A task moved to another version leaves this board.
+            setIssues((prev) =>
+              prev.flatMap((i) => (i.id !== u.id ? [i] : u.version_id && u.version_id !== versionId ? [] : [{ ...i, ...u }]))
+            )
+          }
           onDeleted={(id) => setIssues((prev) => prev.filter((i) => i.id !== id))}
         />
       )}

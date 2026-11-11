@@ -1,9 +1,9 @@
 // Project stages: every project has its own ordered list of stages (the Board's columns).
 // A task's `status` column holds the key of one of its project's stages (e.g. 'todo', 'qa_testing').
 // Each stage also has a category, so counts and progress work whatever the stages are called:
-//   todo = not started, in_progress = being worked on, done = finished (closed).
+//   todo = not started, in_progress = being worked on, in_review = waiting for review/testing, done = finished (closed).
 
-const CATEGORIES = ['todo', 'in_progress', 'done'];
+const CATEGORIES = ['todo', 'in_progress', 'in_review', 'done'];
 const MIN_STAGES = 2;
 const MAX_STAGES = 15;
 const MAX_NAME = 40;
@@ -11,7 +11,7 @@ const MAX_NAME = 40;
 const DEFAULT_STAGES = [
   { key: 'todo', name: 'To Do', category: 'todo' },
   { key: 'in_progress', name: 'In Progress', category: 'in_progress' },
-  { key: 'in_review', name: 'In Review', category: 'in_progress' },
+  { key: 'in_review', name: 'In Review', category: 'in_review' },
   { key: 'done', name: 'Done', category: 'done' },
 ];
 
@@ -19,6 +19,9 @@ const DEFAULT_STAGES = [
 const inCategory = (alias, category) =>
   `EXISTS (SELECT 1 FROM project_stages ps WHERE ps.project_id = ${alias}.project_id AND ps.stage_key = ${alias}.status AND ps.category = '${category}')`;
 const isDone = (alias) => inCategory(alias, 'done');
+// Being worked on: In progress or In review.
+const isActive = (alias) =>
+  `EXISTS (SELECT 1 FROM project_stages ps WHERE ps.project_id = ${alias}.project_id AND ps.stage_key = ${alias}.status AND ps.category IN ('in_progress', 'in_review'))`;
 
 async function getStages(db, projectId, { withCounts = false } = {}) {
   const [rows] = await db.query(
@@ -96,6 +99,7 @@ module.exports = {
   DEFAULT_STAGES,
   inCategory,
   isDone,
+  isActive,
   getStages,
   stageExists,
   firstStage,
