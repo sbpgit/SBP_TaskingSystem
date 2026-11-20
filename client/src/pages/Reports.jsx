@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { Avatar, RoleBadge } from '../components/Bits.jsx';
+import { Avatar, InfoTip, RoleBadge } from '../components/Bits.jsx';
 import { percent } from '../components/ReportBits.jsx';
 
 // Reports home: the projects and people the user may see reports for.
@@ -27,16 +27,18 @@ export default function Reports() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>Reports</h1>
+        <h1>
+          Reports
+          <InfoTip title="About reports">
+            One-page overviews: how many epics, stories, tasks and bugs, in which stage, for whom and what is overdue.
+            {user.role === 'member' && ' You can see the projects you work in and your own report.'}
+            {user.role === 'team_lead' && ' You can see your projects, and the people in the projects you lead.'}
+          </InfoTip>
+        </h1>
         <Link className="btn btn-primary" to="/reports/people/me">
           My report
         </Link>
       </div>
-      <p className="muted">
-        One-page overviews: how many epics, stories, tasks and bugs, in which stage, for whom and what is overdue.
-        {user.role === 'member' && ' You can see the projects you work in and your own report.'}
-        {user.role === 'team_lead' && ' You can see your projects, and the people in the projects you lead.'}
-      </p>
       <div className="toolbar">
         <input className="search" placeholder="Search projects or people" value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
@@ -45,27 +47,34 @@ export default function Reports() {
       {projects.length === 0 ? (
         <p className="muted">No projects.</p>
       ) : (
-        <div className="report-cards">
-          {projects.map((p) => (
-            <Link key={p.id} to={`/projects/${p.id}/reports`} className="report-card">
-              <div className="report-card-head">
-                <span className="project-badge sm">{p.key.slice(0, 2)}</span>
-                <div>
-                  <b>{p.name}</b>
-                  <div className="muted small">
-                    {p.key} · {p.team_name || 'No client'}
-                  </div>
-                </div>
-              </div>
-              <div className="version-bar-track" title={`${p.done} of ${p.total} done`}>
-                <div className="version-bar-fill" style={{ width: `${percent(p.done, p.total)}%` }} />
-              </div>
-              <div className="muted small">
-                {p.done} of {p.total} done · {p.total - p.done} open · {percent(p.done, p.total)}%
-              </div>
-            </Link>
-          ))}
-        </div>
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Project</th>
+              <th>Client</th>
+              <th className="num">Tasks</th>
+              <th className="num">Open</th>
+              <th className="num">Done</th>
+              <th className="num">% done</th>
+            </tr>
+          </thead>
+          <tbody>
+            {projects.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <Link to={`/projects/${p.id}/reports`}>
+                    <b>{p.key}</b> {p.name}
+                  </Link>
+                </td>
+                <td>{p.team_name || <span className="muted">No client</span>}</td>
+                <td className="num">{p.total}</td>
+                <td className="num">{p.total - p.done}</td>
+                <td className="num">{p.done}</td>
+                <td className="num">{percent(p.done, p.total)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
 
       {!onlyMe && (

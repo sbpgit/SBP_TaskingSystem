@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { formatDate, useProject, useUsers, useVersion } from '../hooks.js';
-import { Avatar, EpicProgress, PriorityIcon, StatusPill } from '../components/Bits.jsx';
+import { Avatar, EpicProgress, InfoTip, PriorityIcon, StatusPill } from '../components/Bits.jsx';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import VersionBar from '../components/VersionBar.jsx';
@@ -40,17 +40,24 @@ export default function Epics() {
     <div className="page">
       <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
       <div className="page-header">
-        <h1>Epics</h1>
+        <h1>
+          Epics
+          <InfoTip title="About epics">
+            Each version of the project is split into epics, and each epic groups its stories, tasks and bugs. Progress is
+            based on how many child tasks are done.
+          </InfoTip>
+        </h1>
         {project?.can_manage_issues && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             Create epic
           </button>
         )}
       </div>
-      <p className="muted">
-        Each version of the project is split into epics, and each epic groups its stories, tasks and bugs. Progress is based on how many child tasks are done.
-        {unassignedCount > 0 && ` ${unassignedCount} open task${unassignedCount === 1 ? ' is' : 's are'} in this version but not in any epic.`}
-      </p>
+      {unassignedCount > 0 && (
+        <p className="muted small">
+          {unassignedCount} open task{unassignedCount === 1 ? ' is' : 's are'} in this version but not in any epic.
+        </p>
+      )}
       <VersionBar project={project} version={version} onSelect={selectVersion} />
       <div className="toolbar">
         <label className="inline-check">

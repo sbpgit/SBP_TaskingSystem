@@ -5,6 +5,8 @@ import { PRIORITIES, TYPES } from '../constants.js';
 import { formatDate, formatDateTime, useEpics, useUsers } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, Modal, PriorityIcon, StatusPill, TypeIcon } from './Bits.jsx';
 import CreateIssueModal from './CreateIssueModal.jsx';
+import TestRuns from './TestRuns.jsx';
+import Attachments from './Attachments.jsx';
 
 export default function IssueDetailModal({ issueId, onClose, onChanged, onDeleted }) {
   const { user } = useAuth();
@@ -134,6 +136,7 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
     if (await update({ version_id: versionId })) reload();
   };
 
+  const taskVersion = issue?.versions?.find((v) => v.id === issue.version_id); // the due date must fall inside it
   const canEdit = !!issue?.can_edit;
   const canManage = !!issue?.can_manage; // Manager, or Team Lead of this project / epic
   const isEpic = issue?.type === 'epic';
@@ -221,6 +224,25 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
                 {issue.description || <span className="muted">{canEdit ? 'Add a description…' : 'No description'}</span>}
               </div>
             )}
+
+            <Attachments
+              issue={issue}
+              canModerate={!!issue.can_moderate}
+              setError={setError}
+              onCountChange={(n) => {
+                setIssue((prev) => ({ ...prev, attachment_count: n }));
+                onChanged?.({ id: issue.id, attachment_count: n });
+              }}
+            />
+
+            <TestRuns
+              issue={issue}
+              setError={setError}
+              onUpdated={({ test_runs, test_sets, issue: updated }) => {
+                setIssue((prev) => ({ ...prev, ...updated, test_runs, test_sets }));
+                onChanged?.(updated);
+              }}
+            />
 
             {isEpic && (
               <section className="child-issues">
@@ -432,9 +454,17 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
                   type="date"
                   value={issue.due_date || ''}
                   disabled={!canEdit}
+                  min={taskVersion?.start_date}
+                  max={taskVersion?.end_date}
+                  title={taskVersion ? `Within ${taskVersion.name}: ${formatDate(taskVersion.start_date)} – ${formatDate(taskVersion.end_date)}` : ''}
                   onChange={(e) => update({ due_date: e.target.value || null })}
                 />
               </label>
+              {taskVersion && canEdit && (
+                <span className="muted small hint">
+                  Within {taskVersion.name}: {formatDate(taskVersion.start_date)} – {formatDate(taskVersion.end_date)}
+                </span>
+              )}
               <div className="detail-line">
                 <span className="muted">Reporter</span>
                 <span className="inline-user">

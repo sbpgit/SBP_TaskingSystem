@@ -250,7 +250,16 @@ export default function Board() {
                             🔒
                           </span>
                         )}
+                        {issue.test_steps > 0 && (
+                          <span
+                            className={`small ${issue.test_problems ? 'overdue' : issue.test_passed === issue.test_steps ? 'test-done' : 'muted'}`}
+                            title={`Test steps passed: ${issue.test_passed} of ${issue.test_steps}`}
+                          >
+                            🧪 {issue.test_passed}/{issue.test_steps}
+                          </span>
+                        )}
                         {issue.comment_count > 0 && <span className="muted small">💬 {issue.comment_count}</span>}
+                        {issue.attachment_count > 0 && <span className="muted small" title="Attachments">📎 {issue.attachment_count}</span>}
                         <PriorityIcon priority={issue.priority} />
                         <Avatar name={issue.assignee_name} size={24} />
                       </span>

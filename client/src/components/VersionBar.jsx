@@ -44,11 +44,9 @@ export default function VersionBar({ project, version, onSelect }) {
         {version.done_count}/{version.task_count} done
       </span>
       {version.goal && <span className="version-goal small" title="Goal">🎯 {version.goal}</span>}
-      {project.can_manage_versions && (
-        <Link className="small version-manage" to={`/projects/${project.id}/settings#versions`}>
-          Manage versions
-        </Link>
-      )}
+      <Link className="small version-manage" to={`/projects/${project.id}/versions/${version.id}`}>
+        {project.can_manage_versions ? 'Manage versions' : 'Version details'}
+      </Link>
     </div>
   );
 }

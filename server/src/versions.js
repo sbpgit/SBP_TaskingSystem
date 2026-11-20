@@ -83,7 +83,20 @@ async function insertVersion(db, projectId, v) {
   return r.insertId;
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const niceDate = (s) => `${Number(s.slice(8, 10))} ${MONTHS[Number(s.slice(5, 7)) - 1]} ${s.slice(0, 4)}`;
+
+// A task's due date must fall inside its version's dates. Returns an error message or null.
+function dueDateError(version, due) {
+  if (!due || !version) return null;
+  if (due < version.start_date || due > version.end_date) {
+    return `Due date must be within ${version.name}: ${niceDate(version.start_date)} to ${niceDate(version.end_date)}`;
+  }
+  return null;
+}
+
 module.exports = {
+  dueDateError,
   localDate,
   addDays,
   statusOf,

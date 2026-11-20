@@ -1,7 +1,8 @@
 const express = require('express');
 const { getPool, isTeamMember, seesProject } = require('../db');
 const { isDone, isActive, getStages, stageExists, firstStage } = require('../stages');
-const { getVersions, currentVersion, findVersion } = require('../versions');
+const { getVersions, currentVersion, findVersion, dueDateError } = require('../versions');
+const { getRuns, getTaskSets, doneBlockedByTests, plansToAttach, attachPlan, setsToAttach, attachSet } = require('../tests');
 const {
   isSuperAdmin,
   canViewTeam,
@@ -51,6 +52,12 @@ const ISSUE_SELECT = `
          i.reporter_id, r.name AS reporter_name,
          i.created_at, i.updated_at, i.version_id, v.name AS version_name,
          (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id) AS comment_count,
+         (SELECT COUNT(*) FROM attachments att WHERE att.issue_id = i.id AND att.run_step_id IS NULL) AS attachment_count,
+         (SELECT COUNT(*) FROM test_run_steps ts JOIN test_runs tr ON tr.id = ts.run_id WHERE tr.issue_id = i.id) AS test_steps,
+         (SELECT COUNT(*) FROM test_run_steps ts JOIN test_runs tr ON tr.id = ts.run_id
+            WHERE tr.issue_id = i.id AND ts.result = 'pass') AS test_passed,
+         (SELECT COUNT(*) FROM test_run_steps ts JOIN test_runs tr ON tr.id = ts.run_id
+            WHERE tr.issue_id = i.id AND ts.result IN ('fail', 'blocked')) AS test_problems,
          i.epic_id, ${issueKey('e')} AS epic_key, e.title AS epic_title, e.assignee_id AS epic_assignee_id,
          (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id) AS child_count,
          (SELECT COUNT(*) FROM issues ch WHERE ch.epic_id = i.id AND ${isDone('ch')}) AS child_done,
@@ -100,6 +107,17 @@ async function checkEpic(db, epicId, projectId, selfId, versionId) {
     return `That epic is in version "${rows[0].version_name}". Choose an epic of this task's version, or move the task first.`;
   }
   return null;
+}
+
+// A task with test runs can enter a Done stage only when all their steps have passed.
+async function testsBlockMove(db, issue, status) {
+  if (!status || status === issue.status) return null;
+  const [[stage]] = await db.query('SELECT category FROM project_stages WHERE project_id = ? AND stage_key = ?', [
+    issue.project_id,
+    status,
+  ]);
+  if (stage?.category !== 'done') return null;
+  return doneBlockedByTests(db, issue.id);
 }
 
 async function epicVersion(db, epicId) {
@@ -211,6 +229,17 @@ router.post('/projects/:projectId/issues', async (req, res) => {
     if (!(await findVersion(db, project.id, body.version_id))) return res.status(400).json({ error: 'That version does not exist in this project' });
     versionId = Number(body.version_id);
   } else versionId = currentVersion(await getVersions(db, project.id))?.id ?? null;
+  const dueError = dueDateError(await findVersion(db, project.id, versionId), body.due_date);
+  if (dueError) return res.status(400).json({ error: dueError });
+
+  // Test scripts and sets to attach right away (Managers, the project lead, the Team Lead of the chosen epic).
+  const toAttach = await plansToAttach(db, project.id, body.test_plan_ids);
+  if (toAttach.error) return res.status(400).json({ error: toAttach.error });
+  const setsToAdd = await setsToAttach(db, project.id, body.test_set_ids);
+  if (setsToAdd.error) return res.status(400).json({ error: setsToAdd.error });
+  if ((toAttach.plans.length || setsToAdd.sets.length) && !assigns) {
+    return res.status(403).json({ error: 'Only a Manager, or the Team Lead of this project or epic, can add test scripts and sets' });
+  }
 
   const conn = await db.getConnection();
   let result;
@@ -232,6 +261,8 @@ router.post('/projects/:projectId/issues', async (req, res) => {
         body.assignee_id || null, req.user.id, maxPos + 1, body.due_date || null,
       ]
     );
+    for (const plan of toAttach.plans) await attachPlan(conn, result.insertId, plan, req.user.id);
+    for (const set of setsToAdd.sets) await attachSet(conn, result.insertId, set, req.user.id);
     await conn.commit();
   } catch (err) {
     await conn.rollback();
@@ -265,7 +296,9 @@ router.get('/issues/:id', async (req, res) => {
   }
   const stages = await getStages(db, issue.project_id);
   const versions = await getVersions(db, issue.project_id);
-  res.json({ ...withPerm(req.user)(issue), comments, children, stages, versions });
+  const test_runs = await getRuns(db, issue.id);
+  const test_sets = await getTaskSets(db, issue.id, test_runs);
+  res.json({ ...withPerm(req.user)(issue), comments, children, stages, versions, test_runs, test_sets });
 });
 
 router.patch('/issues/:id', async (req, res) => {
@@ -326,6 +359,15 @@ router.patch('/issues/:id', async (req, res) => {
   if (body.status !== undefined && body.status !== existing.status && !(await stageExists(db, existing.project_id, body.status))) {
     return res.status(400).json({ error: BAD_STAGE });
   }
+  // A new due date must fall inside the task's version (its new one, when it moves).
+  if (body.due_date && body.due_date !== existing.due_date) {
+    const dueError = dueDateError(await findVersion(db, existing.project_id, newVersion), body.due_date);
+    if (dueError) return res.status(400).json({ error: dueError });
+  }
+  if (body.status !== undefined) {
+    const blocked = await testsBlockMove(db, existing, body.status);
+    if (blocked) return res.status(400).json({ error: blocked, code: 'TESTS_NOT_PASSED' });
+  }
 
   const allowed = ['title', 'description', 'type', 'status', 'priority', 'assignee_id', 'due_date', 'epic_id'];
   const fields = [];
@@ -366,6 +408,8 @@ router.patch('/issues/:id/move', async (req, res) => {
   if (!issue) return res.status(404).json({ error: 'Task not found' });
   if (!canEditIssue(req.user, issue)) return res.status(403).json({ error: NO_EDIT });
   if (!(await stageExists(db, issue.project_id, String(status || '')))) return res.status(400).json({ error: BAD_STAGE });
+  const blocked = await testsBlockMove(db, issue, status);
+  if (blocked) return res.status(400).json({ error: blocked, code: 'TESTS_NOT_PASSED' });
 
   const conn = await db.getConnection();
   try {
@@ -399,6 +443,7 @@ router.delete('/issues/:id', async (req, res) => {
   const issue = await fetchIssue(db, req.params.id);
   if (!issue) return res.status(404).json({ error: 'Task not found' });
   if (!canManageIssue(req.user, issue)) return res.status(403).json({ error: NO_MANAGE });
+  await require('./attachments').removeFilesWhere(db, 'issue_id = ?', [issue.id]); // files on disk
   await db.query('DELETE FROM issues WHERE id = ?', [req.params.id]);
   res.status(204).end();
 });
@@ -441,3 +486,5 @@ router.delete('/comments/:id', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.fetchIssue = fetchIssue; // used by the test plan routes
+module.exports.withPerm = withPerm;

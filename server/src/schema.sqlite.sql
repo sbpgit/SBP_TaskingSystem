@@ -120,3 +120,117 @@ CREATE TABLE IF NOT EXISTS password_resets (
   attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+
+-- Test plans: reusable, ordered test steps of a project. Attaching a plan to a task copies its steps into a
+-- test run on that task; the steps are then executed in order (pass / fail / blocked).
+CREATE TABLE IF NOT EXISTS test_plans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  description TEXT,
+  created_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE (project_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS test_plan_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  plan_id INTEGER NOT NULL REFERENCES test_plans(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  test_data TEXT,
+  expected TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_test_plan_steps_plan ON test_plan_steps (plan_id, position);
+
+-- A plan attached to a task. The steps are a copy, so later edits to the plan do not change a run in progress.
+CREATE TABLE IF NOT EXISTS test_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  plan_id INTEGER NULL REFERENCES test_plans(id) ON DELETE SET NULL,
+  plan_name TEXT NOT NULL,
+  created_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_test_runs_issue ON test_runs (issue_id);
+
+CREATE TABLE IF NOT EXISTS test_run_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES test_runs(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  test_data TEXT,
+  expected TEXT NOT NULL,
+  result TEXT NOT NULL DEFAULT 'not_run' CHECK (result IN ('not_run','pass','fail','blocked')),
+  actual TEXT,
+  executed_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  executed_at TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_test_run_steps_run ON test_run_steps (run_id, position);
+
+-- Files attached to a task (screenshots, documents). The file itself is stored under data/uploads/<stored_name>.
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_issue ON attachments (issue_id);
+
+-- Test sets: a named, ordered collection of test scripts (test_plans), added to a task in one go.
+-- (Columns added later by migrations in db.js: test_runs.issue_set_id, test_run_steps.comment, attachments.run_step_id.)
+CREATE TABLE IF NOT EXISTS test_sets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  description TEXT,
+  created_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  updated_at TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE (project_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS test_set_scripts (
+  set_id INTEGER NOT NULL REFERENCES test_sets(id) ON DELETE CASCADE,
+  plan_id INTEGER NOT NULL REFERENCES test_plans(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  PRIMARY KEY (set_id, plan_id)
+);
+
+-- A test set added to a task. Each of its scripts becomes a test run with issue_set_id pointing here.
+CREATE TABLE IF NOT EXISTS issue_test_sets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  set_id INTEGER NULL REFERENCES test_sets(id) ON DELETE SET NULL,
+  set_name TEXT NOT NULL,
+  created_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_issue_test_sets_issue ON issue_test_sets (issue_id);
+
+-- Bugs raised (or linked) from a step of a test run.
+CREATE TABLE IF NOT EXISTS test_step_defects (
+  run_step_id INTEGER NOT NULL REFERENCES test_run_steps(id) ON DELETE CASCADE,
+  issue_id INTEGER NOT NULL REFERENCES issues(id) ON DELETE CASCADE,
+  created_by INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime')),
+  PRIMARY KEY (run_step_id, issue_id)
+);
+
+-- Files (images, screenshots, documents) attached to a test script's description.
+CREATE TABLE IF NOT EXISTS test_plan_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  plan_id INTEGER NOT NULL REFERENCES test_plans(id) ON DELETE CASCADE,
+  user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL UNIQUE,
+  mime_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  created_at TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_test_plan_files_plan ON test_plan_files (plan_id);

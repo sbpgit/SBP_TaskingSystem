@@ -16,6 +16,8 @@ app.use('/api/teams', requireAuth, require('./routes/teams'));
 app.use('/api/projects', requireAuth, require('./routes/projects'));
 app.use('/api/reports', requireAuth, require('./routes/reports'));
 app.use('/api', requireAuth, require('./routes/issues'));
+app.use('/api', requireAuth, require('./routes/testplans'));
+app.use('/api', requireAuth, require('./routes/attachments'));
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 

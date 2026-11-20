@@ -348,25 +348,34 @@ router.post('/:id/versions/:versionId/move-unfinished', async (req, res) => {
   if (!from) return res.status(404).json({ error: 'Version not found' });
   if (!to || to.id === from.id) return res.status(400).json({ error: 'Choose another version to move the unfinished tasks to' });
   const db = getPool();
+  // Optional `issue_ids`: move only these (each must be an unfinished epic, or an unfinished task not in an epic,
+  // of this version). Without it, everything unfinished moves.
+  const picked = Array.isArray(req.body?.issue_ids) ? [...new Set(req.body.issue_ids.map(Number).filter(Boolean))] : null;
+  if (picked && !picked.length) return res.status(400).json({ error: 'Select at least one task to move' });
+  const [movable] = await db.query(
+    `SELECT i.id, i.type FROM issues i
+     WHERE i.version_id = ? AND NOT ${isDone('i')} AND (i.type = 'epic' OR i.epic_id IS NULL)`,
+    [from.id]
+  );
+  const movableIds = new Set(movable.map((i) => i.id));
+  if (picked?.some((id) => !movableIds.has(id))) {
+    return res.status(400).json({ error: 'Some selected tasks cannot be moved: they are finished, inside an epic, or not in this version' });
+  }
+  const chosen = picked ? movable.filter((i) => picked.includes(i.id)) : movable;
+  const epicIds = chosen.filter((i) => i.type === 'epic').map((i) => i.id);
+  const looseIds = chosen.filter((i) => i.type !== 'epic').map((i) => i.id);
+
   const conn = await db.getConnection();
   let moved = 0;
   try {
     await conn.beginTransaction();
-    const [epics] = await conn.query(
-      `SELECT i.id FROM issues i WHERE i.version_id = ? AND i.type = 'epic' AND NOT ${isDone('i')}`,
-      [from.id]
-    );
-    const epicIds = epics.map((e) => e.id);
     if (epicIds.length) {
+      // An epic takes all its tasks with it.
       const [r] = await conn.query('UPDATE issues SET version_id = ? WHERE id IN (?) OR epic_id IN (?)', [to.id, epicIds, epicIds]);
       moved += r.affectedRows;
     }
-    const [loose] = await conn.query(
-      `SELECT i.id FROM issues i WHERE i.version_id = ? AND i.type <> 'epic' AND i.epic_id IS NULL AND NOT ${isDone('i')}`,
-      [from.id]
-    );
-    if (loose.length) {
-      const [r] = await conn.query('UPDATE issues SET version_id = ? WHERE id IN (?)', [to.id, loose.map((i) => i.id)]);
+    if (looseIds.length) {
+      const [r] = await conn.query('UPDATE issues SET version_id = ? WHERE id IN (?)', [to.id, looseIds]);
       moved += r.affectedRows;
     }
     await conn.commit();
@@ -384,6 +393,8 @@ router.delete('/:id', async (req, res) => {
   const project = await fetchProject(db, req.params.id);
   if (!project) return res.status(404).json({ error: 'Project not found' });
   if (!canManageProject(req.user, project)) return res.status(403).json({ error: NO_MANAGE });
+  await require('./attachments').removeFilesWhere(db, 'issue_id IN (SELECT id FROM issues WHERE project_id = ?)', [project.id]);
+  await require('./attachments').removeTableFiles(db, 'test_plan_files', 'plan_id IN (SELECT id FROM test_plans WHERE project_id = ?)', [project.id]);
   await db.query('DELETE FROM projects WHERE id = ?', [project.id]);
   res.status(204).end();
 });

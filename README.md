@@ -66,6 +66,27 @@ Any employee can work for one or several clients and sees the projects of all of
 - **Clients** (`/clients`, Super Admins, Managers and anyone in several clients) and **My client** (`/clients/:id`): projects, Managers, Team Leads and Team Members of the client.
 - **Projects** (`/projects`): projects grouped by client. After login everyone lands on **Clients** (`/` redirects there).
 - **My tasks** (`/my-tasks`): open tasks assigned to you.
+- **Attachments** on every task: screenshots, PDFs, Office documents, text/CSV, ZIP and videos, up to 10 MB each
+  (`MAX_UPLOAD_MB`). Attach with the button, by dragging files onto the task, or by pasting a screenshot (Ctrl+V).
+  Images show as thumbnails with a preview. Anyone who can see the task can attach and download; the uploader, a Super
+  Admin or the client's Manager can delete. Files are stored in `server/data/uploads` (`UPLOAD_DIR`, not in git) and
+  removed when their task or project is deleted. Executables, HTML and SVG are refused.
+- **Test scripts and test sets** (project menu → Test Scripts, with **Test Scripts** and **Test Sets** tabs).
+  A test script has a description with **images, screenshots and documents** (upload, drag in or paste) and ordered
+  steps built with **Create Step** (Action, Test Data as `Key: value` lines, Expected Result). A test set is a named,
+  ordered collection of scripts. Only test scripts and test sets are attached to a task. Scripts can be created:
+  - **on their own** in Test Scripts (saved for reuse),
+  - **inside a test set** (Create new test script, added to the set),
+  - **from a task** (Board → open the task → Test Scripts → **Create Test Script**, added to the task).
+  **Add Test Script** on a task lists **Created Test Scripts** (made in the Test Scripts menu) and **Existing Test Scripts**
+  (made from a task or a set); tick one or more to link them (no copies, no duplicates). **Add Test Set** adds all
+  scripts of a set. In the task pop-up each script **opens in place** (click it, like a dropdown; sets open to show
+  their scripts; Expand all / Collapse all), showing the description with its files, then the steps as Jira-style cards, run **in order** (Pass / Fail / Blocked) with an Actual Result, Comment, **Defects**
+  and **Evidence** on each step. A task can move to a Done stage only when every step has passed. Restart clears results,
+  notes and evidence and unlinks defects (the bugs stay). Scripts and sets: Super Admin, client Manager, project lead.
+  Add/remove on a task: whoever manages the task. Run steps: whoever can edit the task. When a script's steps or a set's
+  scripts change, tasks that have not started testing are updated automatically; tasks with results show **Get updated
+  steps** / **Get updated scripts**.
 - **Reports** (`/reports`): one-page overviews like Jira reports.
   - *Project report* (`/projects/:id/reports`, also in the project sidebar): totals, open/done/overdue/due soon/unassigned,
     progress by stage category, counts by stage, by type, a type × stage table, by priority, by person, every epic with
@@ -80,8 +101,10 @@ Any employee can work for one or several clients and sees the projects of all of
 - **Versions (sprints):** a project's work is planned in versions, each with a name, start and end date and an optional goal.
   Every epic, story, task and bug belongs to one version; the Board, Backlog and Epics show one version at a time
   (version picker at the top, opening on the active one). The first version is set when the project is created; more are
-  added in Project settings → Versions, where a Manager can also move a version's unfinished work to another version
-  (open epics with their tasks, and open tasks not in an epic) or delete a version (its tasks move to a version you pick).
+  added on the project's **Versions** page (project menu): one card per version with its dates, status and progress.
+  Clicking a card opens the version with all its tasks (search; All / Not completed / Completed). There a Manager uses
+  **Move to other version**: a side panel lists the unfinished tasks with checkboxes (open epics move with their tasks)
+  and the version to move them to. The version page also edits the version, or deletes it (its tasks move to a version you pick).
   A task in an epic always stays in the epic's version; moving an epic moves its tasks.
 - **Custom stages per project:** each project has its own Board columns (2 to 15), set when the project is created and
   changed later in Project settings: rename, reorder, add, remove (tasks in a removed stage are moved to a stage you pick).
@@ -165,6 +188,22 @@ client/
 | GET/PATCH/DELETE | /api/issues/:id | Issue details (GET includes comments) |
 | PATCH | /api/issues/:id/move | Board move `{ status, position }` |
 | GET | /api/issues/mine | Open tasks assigned to me |
+| GET/POST | /api/projects/:id/test-plans | Test scripts of a project / create `{ name, description, steps: [{ action, test_data, expected }] }` |
+| GET/PUT/DELETE | /api/test-plans/:id | Script with steps, sets and tasks / replace / delete (runs on tasks are kept) |
+| GET/POST | /api/projects/:id/test-sets | Test sets / create `{ name, description, script_ids }` |
+| GET/PUT/DELETE | /api/test-sets/:id | Set with scripts and tasks / replace / delete (runs on tasks are kept) |
+| GET | /api/issues/:id/tests | A task's scripts (test_runs) and sets (test_sets) |
+| POST | /api/issues/:id/test-runs · /api/issues/:id/test-sets | Add scripts `{ plan_ids }` (or `{ plan_id }`) / a set `{ set_id }` to a task |
+| POST | /api/test-plans/:id/files | Add description files to a script (multipart `files`); GET /api/test-plan-files/:id/file shows one, DELETE removes it |
+| GET/DELETE | /api/task-test-sets/:id | A set on a task (its runs) / remove it with its runs; `POST …/refresh` gets the set's current scripts |
+| GET/DELETE | /api/test-runs/:id | A script on a task with steps, defects and evidence / remove it (not one from a set) |
+| PATCH | /api/test-runs/:id/steps/:stepId | `{ result, actual, comment }` — results in order only |
+| POST | /api/test-runs/:id/steps/:stepId/evidence | Upload evidence files (multipart `files`); delete with DELETE /api/attachments/:id |
+| POST/DELETE | /api/test-runs/:id/steps/:stepId/defects[/:issueId] | Link `{ issue_id }` / unlink a defect |
+| POST | /api/test-runs/:id/restart · /refresh | Clear everything / take the script's current steps |
+| GET/POST | /api/issues/:id/attachments | List / upload (multipart, field `files`, up to 10 at once) |
+| GET | /api/attachments/:id/file | Download (`?download` forces a download for images) |
+| DELETE | /api/attachments/:id | Delete (uploader, Super Admin, client Manager) |
 | GET | /api/reports | Projects and people you may see reports for |
 | GET | /api/reports/projects/:id?version= | Project report |
 | GET | /api/reports/people/:id (or `me`) | Employee report |

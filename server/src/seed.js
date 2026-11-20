@@ -308,6 +308,9 @@ const priorityFor = (type, i) =>
 // Local date-time `days` days ago, as stored in created_at / updated_at.
 const daysAgo = (days) => sqlDateTime(new Date(Date.now() - days * 86400000));
 
+// Keeps a due date inside its version's dates.
+const clampDue = (due, [start, end] = []) => (!due || !start ? due : due < start ? start : due > end ? end : due);
+
 const dateOffset = (days) => {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -378,11 +381,13 @@ async function run() {
     await insertStages(db, projectId, DEFAULT_STAGES);
     // Three two-week versions: finished epics in Version 1, current work in Version 2, not started in Version 3.
     const versionFor = {};
+    const versionDates = {}; // version id -> [start, end]: due dates stay inside the version
     for (const [n, status, from] of [[1, 'done', -21], [2, 'in_progress', -7], [3, 'todo', 7]]) {
       versionFor[status] = await insertVersion(db, projectId, {
         name: `Version ${n}`, start_date: dateOffset(from), end_date: dateOffset(from + 13),
         goal: n === 2 ? `Current sprint of ${p.name}.` : null,
       });
+      versionDates[versionFor[status]] = [dateOffset(from), dateOffset(from + 13)];
     }
     const manager = Object.keys(emp).find((k) => emp[k].teams.includes(p.team) && emp[k].role === 'manager');
     // People who pick up child tasks: active Team Leads and Members of the client.
@@ -400,7 +405,7 @@ async function run() {
                              position, due_date, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [projectId, f.versionId, f.epicId || null, number, f.title, f.description || null, f.type, f.status, f.priority,
-          f.assignee ? ids[f.assignee] : null, ids[f.reporter], positions[f.status], f.due, daysAgo(f.created), daysAgo(f.updated)]
+          f.assignee ? ids[f.assignee] : null, ids[f.reporter], positions[f.status], clampDue(f.due, versionDates[f.versionId]), daysAgo(f.created), daysAgo(f.updated)]
       );
       issueTotal += 1;
       return r.insertId;

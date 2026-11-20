@@ -4,7 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { useProject, useTeams, useUsers } from '../hooks.js';
 import StageEditor, { withUids } from '../components/StageEditor.jsx';
-import VersionsSettings from '../components/VersionsSettings.jsx';
+import { InfoTip } from '../components/Bits.jsx';
 
 // The project's stages. Removing a stage that still has tasks asks where to move them.
 function StagesSettings({ project, onSaved }) {
@@ -47,12 +47,16 @@ function StagesSettings({ project, onSaved }) {
 
   return (
     <div className="settings-section" id="stages">
-      <h2>Stages</h2>
-      <p className="muted small">
-        {canManage
-          ? 'The Board shows one column per stage. Rename, reorder, add or remove stages here.'
-          : `Only a Super Admin, a Manager of ${project.team_name || 'this client'} or the project lead can change the stages.`}
-      </p>
+      <h2>
+        Stages
+        <InfoTip title="About stages">
+          The Board shows one column per stage. Each stage counts as To do, In progress, In review or Done; a task in a
+          Done stage is finished.{' '}
+          {canManage
+            ? 'Rename, reorder, add or remove stages here.'
+            : `Only a Super Admin, a Manager of ${project.team_name || 'this client'} or the project lead can change the stages.`}
+        </InfoTip>
+      </h2>
       {error && <div className="alert">{error}</div>}
       {msg && !changed && <div className="alert alert-ok">{msg}</div>}
       <StageEditor stages={stages} onChange={setStages} disabled={!canManage} />
@@ -117,7 +121,7 @@ export default function ProjectSettings() {
   // "Edit stages" on the Board links to #stages.
   const loaded = !!project;
   useEffect(() => {
-    if (loaded && (hash === '#stages' || hash === '#versions')) document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+    if (loaded && hash === '#stages') document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
   }, [loaded, hash]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -225,8 +229,6 @@ export default function ProjectSettings() {
           )}
         </fieldset>
       </form>
-
-      <VersionsSettings project={project} onSaved={setProject} />
 
       <StagesSettings project={project} onSaved={setProject} />
 

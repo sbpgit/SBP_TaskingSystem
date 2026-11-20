@@ -21,6 +21,8 @@ function ProjectSidebar({ projectId }) {
         <NavLink to={`/projects/${projectId}/board`}>▦ Board</NavLink>
         <NavLink to={`/projects/${projectId}/backlog`}>☰ Backlog</NavLink>
         <NavLink to={`/projects/${projectId}/epics`}>⚡ Epics</NavLink>
+        <NavLink to={`/projects/${projectId}/versions`}>🗓 Versions</NavLink>
+        <NavLink to={`/projects/${projectId}/tests`}>🧪 Test scripts</NavLink>
         <NavLink to={`/projects/${projectId}/reports`}>📊 Reports</NavLink>
         <NavLink to={`/projects/${projectId}/settings`}>⚙ Project settings</NavLink>
       </nav>

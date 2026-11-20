@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ROLES, priorityOf, typeOf } from '../constants.js';
 
 const AVATAR_COLORS = ['#0052cc', '#00875a', '#de350b', '#5243aa', '#ff8b00', '#00a3bf', '#6554c0', '#36b37e'];
@@ -129,5 +129,42 @@ export function Modal({ title, onClose, children, wide }) {
         <div className="modal-body">{children}</div>
       </div>
     </div>
+  );
+}
+
+// A small "i" button next to a heading. Clicking it shows what the feature is about; click outside or Esc closes it.
+export function InfoTip({ title = 'About this', children }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => ref.current && !ref.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return (
+    <span className="info-tip" ref={ref}>
+      <button
+        type="button"
+        className={`info-btn ${open ? 'on' : ''}`}
+        aria-label={title}
+        aria-expanded={open}
+        title={title}
+        onClick={() => setOpen((o) => !o)}
+      >
+        i
+      </button>
+      {open && (
+        <span className="info-pop" role="dialog" aria-label={title}>
+          <span className="info-pop-title">{title}</span>
+          <span className="info-pop-body">{children}</span>
+        </span>
+      )}
+    </span>
   );
 }

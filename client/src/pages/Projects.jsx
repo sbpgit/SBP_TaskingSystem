@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { useTeams, useUsers } from '../hooks.js';
+import { formatDate, useTeams, useUsers } from '../hooks.js';
 import { Avatar, Modal } from '../components/Bits.jsx';
 import StageEditor, { withUids } from '../components/StageEditor.jsx';
 import { DEFAULT_STAGES } from '../constants.js';
@@ -15,8 +15,43 @@ function suggestKey(name) {
   return /^[A-Z]/.test(key) ? key.slice(0, 10) : '';
 }
 
+const WIZARD_STEPS = [
+  { title: 'Details', sub: 'Client, name, key and lead' },
+  { title: 'First version', sub: 'The first sprint and its dates' },
+  { title: 'Stages', sub: 'The Board columns' },
+];
+
+// Checks one step of the wizard; returns an error message or ''.
+function checkStep(step, { teamId, name, key, version, stages }) {
+  if (step === 0) {
+    if (!teamId) return 'Select the client this project belongs to';
+    if (!name.trim()) return 'Enter the project name';
+    if (!/^[A-Z][A-Z0-9]{1,9}$/.test(key)) return 'The key must be 2–10 capital letters or digits and start with a letter';
+  }
+  if (step === 1) {
+    if (!version.name.trim()) return 'Enter a name for the first version';
+    if (!version.start_date || !version.end_date) return 'Choose the start and end date of the first version';
+    if (version.end_date < version.start_date) return 'The end date must be on or after the start date';
+  }
+  if (step === 2) {
+    if (stages.length < 2) return 'A project needs at least 2 stages';
+    if (stages.some((s) => !s.name.trim())) return 'Every stage needs a name';
+    const names = stages.map((s) => s.name.trim().toLowerCase());
+    if (new Set(names).size !== names.length) return 'Two stages have the same name';
+    if (!stages.some((s) => s.category === 'done')) return 'At least one stage must count as Done';
+    if (stages.every((s) => s.category === 'done')) return 'At least one stage must be open (not Done)';
+  }
+  return '';
+}
+
+// Which step a server error belongs to, so the wizard can go back to it.
+const stepOfError = (msg) => (/version|date/i.test(msg) ? 1 : /stage/i.test(msg) ? 2 : 0);
+
+// Create project as a 3-step wizard: Details → First version → Stages.
 // Super Admins pick any client; Managers pick one of their clients. teamId fixes the client.
 export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCreated }) {
+  const [step, setStep] = useState(0);
+  const [reached, setReached] = useState(0); // furthest step opened, so the header can jump back and forth
   const [teamId, setTeamId] = useState(fixedTeamId ? String(fixedTeamId) : '');
   const [name, setName] = useState('');
   const [key, setKey] = useState('');
@@ -26,12 +61,36 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
   const [stages, setStages] = useState(() => withUids(DEFAULT_STAGES));
   const [version, setVersion] = useState(() => newVersionDraft()); // first version (sprint): Version 1, two weeks from today
   const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const people = useUsers(teamId);
   const leads = people.filter((u) => u.role === 'team_lead' || u.role === 'manager');
+  const values = { teamId, name, key, version, stages };
+  const last = step === WIZARD_STEPS.length - 1;
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const goTo = (target) => {
+    // Moving forward checks every step on the way; moving back is always allowed.
+    for (let s = step; s < target; s++) {
+      const msg = checkStep(s, values);
+      if (msg) {
+        setStep(s);
+        return setError(msg);
+      }
+    }
     setError('');
+    setStep(target);
+    setReached((r) => Math.max(r, target));
+  };
+
+  const create = async () => {
+    for (let s = 0; s < WIZARD_STEPS.length; s++) {
+      const msg = checkStep(s, values);
+      if (msg) {
+        setStep(s);
+        return setError(msg);
+      }
+    }
+    setError('');
+    setSaving(true);
     try {
       onCreated(
         await api('/projects', {
@@ -49,96 +108,157 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
       );
     } catch (err) {
       setError(err.message);
+      setStep(stepOfError(err.message));
+      setSaving(false);
     }
   };
 
+  const submit = (e) => {
+    e.preventDefault();
+    if (last) create();
+    else goTo(step + 1);
+  };
+
+  const clientName = teams.find((t) => String(t.id) === String(teamId))?.name;
+  const leadName = leads.find((u) => String(u.id) === String(leadId))?.name;
+
   return (
     <Modal title="Create project" onClose={onClose}>
-      <form className="form" onSubmit={submit}>
+      <ol className="wizard-steps">
+        {WIZARD_STEPS.map((s, i) => (
+          <li key={s.title} className={i === step ? 'current' : i < step ? 'done' : ''}>
+            <button type="button" disabled={i > reached || saving} onClick={() => goTo(i)}>
+              <span className="wizard-num">{i < step ? '✓' : i + 1}</span>
+              <span className="wizard-label">
+                <b>{s.title}</b>
+                <span className="muted small">{s.sub}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <form className="form" onSubmit={submit} noValidate>
         {error && <div className="alert">{error}</div>}
-        <label>
-          Client *
-          <select
-            value={teamId}
-            required
-            disabled={!!fixedTeamId}
-            onChange={(e) => {
-              setTeamId(e.target.value);
-              setLeadId('');
-            }}
-          >
-            <option value="">Select a client…</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Name *
-          <input
-            autoFocus
-            required
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              if (!keyTouched) setKey(suggestKey(e.target.value));
-            }}
-          />
-        </label>
-        <label>
-          Key *
-          <input
-            required
-            value={key}
-            maxLength={10}
-            placeholder="e.g. VCPWEB"
-            onChange={(e) => {
-              setKeyTouched(true);
-              setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
-            }}
-          />
-          <span className="muted small hint">
-            A short, unique code for the project (capital letters and numbers, max 10, must start with a letter). Every
-            epic, story, task and bug gets an ID with this prefix and a letter for its type: {key || 'KEY'}-E1 (epic),{' '}
-            {key || 'KEY'}-S2 (story), {key || 'KEY'}-T3 (task), {key || 'KEY'}-B4 (bug). It is filled
-            in from the name automatically and cannot be changed later.
-          </span>
-        </label>
-        <label>
-          Description
-          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
-        </label>
-        <label>
-          Project lead
-          <select value={leadId} onChange={(e) => setLeadId(e.target.value)} disabled={!teamId}>
-            <option value="">No lead</option>
-            {leads.map((u) => (
-              <option key={u.id} value={u.id}>
-                {u.name} ({u.role === 'manager' ? 'Manager' : 'Team Lead'})
-              </option>
-            ))}
-          </select>
-          <span className="muted small hint">A Team Lead set as project lead manages all epics and tasks in this project.</span>
-        </label>
-        <div className="form-section">
-          <div className="form-section-title">First version</div>
-          <p className="muted small hint">
-            The period the first epics, stories, tasks and bugs are planned for (like a sprint). Add more versions later in
-            Project settings.
-          </p>
-          <VersionFields value={version} onChange={setVersion} />
-        </div>
-        <div className="form-section">
-          <div className="form-section-title">Stages</div>
-          <StageEditor stages={stages} onChange={setStages} />
-        </div>
-        <div className="form-actions">
+
+        {step === 0 && (
+          <>
+            <label>
+              Client *
+              <select
+                value={teamId}
+                disabled={!!fixedTeamId}
+                onChange={(e) => {
+                  setTeamId(e.target.value);
+                  setLeadId('');
+                }}
+              >
+                <option value="">Select a client…</option>
+                {teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Name *
+              <input
+                autoFocus
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (!keyTouched) setKey(suggestKey(e.target.value));
+                }}
+              />
+            </label>
+            <label>
+              Key *
+              <input
+                value={key}
+                maxLength={10}
+                placeholder="e.g. VCPWEB"
+                onChange={(e) => {
+                  setKeyTouched(true);
+                  setKey(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                }}
+              />
+              <span className="muted small hint">
+                A short, unique code (capital letters and numbers, max 10, starts with a letter). Task IDs use it with a
+                letter for the type: {key || 'KEY'}-E1 (epic), {key || 'KEY'}-S2 (story), {key || 'KEY'}-T3 (task),{' '}
+                {key || 'KEY'}-B4 (bug). Filled in from the name; it cannot be changed later.
+              </span>
+            </label>
+            <label>
+              Description
+              <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+            </label>
+            <label>
+              Project lead
+              <select value={leadId} onChange={(e) => setLeadId(e.target.value)} disabled={!teamId}>
+                <option value="">No lead</option>
+                {leads.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.role === 'manager' ? 'Manager' : 'Team Lead'})
+                  </option>
+                ))}
+              </select>
+              <span className="muted small hint">
+                A Team Lead set as project lead manages all epics and tasks in this project and can change its name,
+                description and stages.
+              </span>
+            </label>
+          </>
+        )}
+
+        {step === 1 && (
+          <>
+            <p className="muted small hint">
+              The period the first epics, stories, tasks and bugs are planned for (like a sprint). Task due dates must fall
+              inside it. Add more versions later in Project settings.
+            </p>
+            <VersionFields value={version} onChange={setVersion} />
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <StageEditor stages={stages} onChange={setStages} />
+            <div className="wizard-summary">
+              <div className="form-section-title">Summary</div>
+              <dl>
+                <dt>Project</dt>
+                <dd>
+                  <b>{key}</b> {name} · {clientName || 'No client'}
+                </dd>
+                <dt>Lead</dt>
+                <dd>{leadName || 'No lead'}</dd>
+                <dt>First version</dt>
+                <dd>
+                  {version.name} · {formatDate(version.start_date)} – {formatDate(version.end_date)}
+                </dd>
+                <dt>Stages</dt>
+                <dd>{stages.map((s) => s.name || '(unnamed)').join(' → ')}</dd>
+              </dl>
+            </div>
+          </>
+        )}
+
+        <div className="form-actions wizard-actions">
           <button type="button" className="btn btn-subtle" onClick={onClose}>
             Cancel
           </button>
-          <button className="btn btn-primary">Create</button>
+          <span className="grow muted small">
+            Step {step + 1} of {WIZARD_STEPS.length}
+          </span>
+          {step > 0 && (
+            <button type="button" className="btn btn-outline" disabled={saving} onClick={() => goTo(step - 1)}>
+              ← Back
+            </button>
+          )}
+          <button className="btn btn-primary" disabled={saving}>
+            {last ? (saving ? 'Creating…' : 'Create project') : 'Next →'}
+          </button>
         </div>
       </form>
     </Modal>

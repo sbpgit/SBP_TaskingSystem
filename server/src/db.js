@@ -215,6 +215,26 @@ async function migrateCommon() {
     }
   }
   if (pool.dialect === 'sqlite') await pool.query('CREATE INDEX IF NOT EXISTS idx_issues_version ON issues (version_id)');
+
+  // Test scripts: runs that came from a test set, a comment on each executed step, and evidence files on a step.
+  const addColumn = async (table, column, sqliteType, mysqlType, ref) => {
+    if (await hasColumn(table, column)) return;
+    if (pool.dialect === 'sqlite') {
+      await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${sqliteType}${ref ? ` REFERENCES ${ref}` : ''}`);
+    } else {
+      await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${mysqlType}`);
+      if (ref) await pool.query(`ALTER TABLE ${table} ADD CONSTRAINT fk_${table}_${column} FOREIGN KEY (${column}) REFERENCES ${ref}`);
+    }
+  };
+  await addColumn('test_runs', 'issue_set_id', 'INTEGER NULL', 'INT NULL', 'issue_test_sets(id) ON DELETE CASCADE');
+  await addColumn('test_run_steps', 'comment', 'TEXT', 'TEXT NULL');
+  await addColumn('attachments', 'run_step_id', 'INTEGER NULL', 'INT NULL', 'test_run_steps(id) ON DELETE CASCADE');
+  // Where a test script was first created: 'library' (Test Scripts menu), 'task' (from a task) or 'set' (inside a test set).
+  await addColumn('test_plans', 'origin', "TEXT NOT NULL DEFAULT 'library'", "VARCHAR(10) NOT NULL DEFAULT 'library'");
+  if (pool.dialect === 'sqlite') {
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_test_runs_set ON test_runs (issue_set_id)');
+    await pool.query('CREATE INDEX IF NOT EXISTS idx_attachments_step ON attachments (run_step_id)');
+  }
   // Projects from before versions get "Version 1" (from the project's start until two weeks from now) holding all their tasks.
   const [noVersion] = await pool.query(
     'SELECT p.id, p.created_at FROM projects p WHERE NOT EXISTS (SELECT 1 FROM project_versions v WHERE v.project_id = p.id)'

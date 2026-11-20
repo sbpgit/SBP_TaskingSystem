@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { Modal } from '../components/Bits.jsx';
+import { InfoTip, Modal } from '../components/Bits.jsx';
 
 // In the code a client is stored as a "team" (teams table, /api/teams).
 export function TeamFields({ form, setForm, autoFocus }) {
@@ -96,14 +96,18 @@ export default function Teams() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>{isSuperAdmin ? 'Clients' : 'My clients'}</h1>
+        <h1>
+          {isSuperAdmin ? 'Clients' : 'My clients'}
+          <InfoTip title="About clients">
+            Each client has its own Managers, Team Leads, Team Members and projects. People only see the clients they belong to.
+          </InfoTip>
+        </h1>
         {canCreate && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             Create client
           </button>
         )}
       </div>
-      <p className="muted">Each client has its own Managers, Team Leads, Team Members and projects. People only see the clients they belong to.</p>
       {error && <div className="alert">{error}</div>}
       {!teams ? (
         <p className="muted">Loading…</p>

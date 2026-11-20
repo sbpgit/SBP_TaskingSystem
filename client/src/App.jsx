@@ -17,6 +17,9 @@ import TeamDetail from './pages/TeamDetail.jsx';
 import Reports from './pages/Reports.jsx';
 import ProjectReport from './pages/ProjectReport.jsx';
 import EmployeeReport from './pages/EmployeeReport.jsx';
+import { TestScripts, TestSets, TestScriptPage, TestSetPage } from './pages/Tests.jsx';
+import { TestRunPage, TaskSetPage } from './pages/TestRun.jsx';
+import Versions from './pages/Versions.jsx';
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -55,6 +58,16 @@ export default function App() {
         <Route path="/projects/:projectId/epics" element={<Epics />} />
         <Route path="/projects/:projectId/settings" element={<ProjectSettings />} />
         <Route path="/projects/:projectId/reports" element={<ProjectReport />} />
+        <Route path="/projects/:projectId/test-plans" element={<Navigate to="../tests/scripts" relative="path" replace />} />
+        <Route path="/projects/:projectId/tests" element={<Navigate to="scripts" replace />} />
+        <Route path="/projects/:projectId/tests/scripts" element={<TestScripts />} />
+        <Route path="/projects/:projectId/tests/scripts/:planId" element={<TestScriptPage />} />
+        <Route path="/projects/:projectId/tests/sets" element={<TestSets />} />
+        <Route path="/projects/:projectId/tests/sets/:setId" element={<TestSetPage />} />
+        <Route path="/projects/:projectId/tests/runs/:runId" element={<TestRunPage />} />
+        <Route path="/projects/:projectId/tests/task-sets/:taskSetId" element={<TaskSetPage />} />
+        <Route path="/projects/:projectId/versions" element={<Versions />} />
+        <Route path="/projects/:projectId/versions/:versionId" element={<Versions />} />
         <Route path="/reports" element={<Reports />} />
         <Route path="/reports/people/me" element={<EmployeeReport />} />
         <Route path="/reports/people/:userId" element={<EmployeeReport />} />
