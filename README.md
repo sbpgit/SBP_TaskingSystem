@@ -42,8 +42,8 @@ Any employee can work for one or several clients and sees the projects of all of
 | Remove Managers from a client | ✅ | ❌ | ❌ | ❌ |
 | Create / edit employees, set roles, reset anyone's password, deactivate | ✅ | ❌ | ❌ | ❌ |
 | Create projects, change the project lead, delete projects | ✅ | ✅ | ❌ | ❌ |
-| Change a project's name, description and stages (Project settings) | ✅ | ✅ | ✅ in projects they **lead** | ❌ |
-| Set stages when creating a project | ✅ | ✅ | ❌ | ❌ |
+| Change a project's name and description (Project settings) | ✅ | ✅ | ✅ in projects they **lead** | ❌ |
+| Move a task between stages (workflow transitions) | ✅ | ✅ | ✅ tasks they manage, are assigned or created | ✅ tasks assigned to them or created by them |
 | Create / edit / delete versions, move tasks or epics to another version | ✅ | ✅ | ❌ | ❌ |
 | Move a project to another client | ✅ | ❌ | ❌ | ❌ |
 | Create epics; edit / assign / delete any task in a project | ✅ | ✅ | ✅ in projects they **lead** | ❌ |
@@ -106,11 +106,55 @@ Any employee can work for one or several clients and sees the projects of all of
   **Move to other version**: a side panel lists the unfinished tasks with checkboxes (open epics move with their tasks)
   and the version to move them to. The version page also edits the version, or deletes it (its tasks move to a version you pick).
   A task in an epic always stays in the epic's version; moving an epic moves its tasks.
-- **Custom stages per project:** each project has its own Board columns (2 to 15), set when the project is created and
-  changed later in Project settings: rename, reorder, add, remove (tasks in a removed stage are moved to a stage you pick).
-  Each stage "counts as" Not started, In progress, In review or Done, which drives open/done counts and epic progress
-  (In progress and In review both count as being worked on).
-  New projects start with To Do, In Progress, In Review, Done.
+- **Stages, statuses and workflow (like Jira):** every project has the same five stages (the Board columns), and inside
+  each stage a task has a status. A task moves only through the named transitions between statuses. None of this can be
+  changed (Project settings and the new-project wizard show it read-only).
+
+  | Stage | Counts as | Statuses |
+  |---|---|---|
+  | To Do | not started (todo) | **Backlog** (new tasks start here), **Ready** |
+  | In Design | being worked on (in_progress) | **Selected for Development** |
+  | In Progress | being worked on (in_progress) | **In Development**, **Unit Testing**, **Research** |
+  | In Testing | being tested (in_review) | In Testing |
+  | Done | finished (done) | Done |
+
+  | From | Transitions |
+  |---|---|
+  | Backlog | Mark as Ready → Ready · Start Design → Selected for Development · Start Development → In Development |
+  | Ready | Back to Backlog → Backlog · Start Design · Start Development |
+  | Selected for Development | Back to To Do → Backlog · Design Complete → In Development |
+  | In Development | Start Unit Testing → Unit Testing · Start Research → Research · Back to Design → Selected for Development · Ready for Testing → In Testing |
+  | Unit Testing | Back to Development → In Development · Ready for Testing → In Testing |
+  | Research | Research Complete → In Development · Back to Design → Selected for Development |
+  | In Testing | Rework due to testing failures → In Development · Testing is Complete → Done |
+  | Done | Reopen → In Development |
+  | any status except Done | **Put on Hold → Hold** (the task stays in its stage) · **Cancel → Cancelled** (closed in Done) |
+  | Hold | **Resume** → the status it had · Cancel → Cancelled |
+  | Cancelled | **Reopen** → the status (and stage) it had |
+
+  Between stages this allows exactly: To Do → In Design / In Progress, In Design → To Do / In Progress, In Progress →
+  In Design / In Testing, In Testing → In Progress / Done, Done → In Progress. A task with test scripts can enter Done
+  only when every step has passed; cancelling does not need passing tests (Cancelled counts as closed, like Done).
+  Hold and Cancel are chosen in the menu only: a drop on a column never holds or cancels a task. The status before Hold /
+  Cancelled is kept in `issues.substatus_before`. The definition lives in `server/src/stages.js`; the API sends it with each project
+  and task (`workflow`), and the Board, card dropdowns and task menu all use it.
+  - **Task panel:** the status button opens a menu of the transitions from the current status, shown as "Start Unit
+    Testing → Unit Testing", plus **View workflow** (stages, statuses and moves) and **Explain workflow** (what each
+    stage means, where the task is, when to use each next step and the rules). Errors from the server are shown under it.
+  - **Board:** five columns; each card shows its status as a dropdown with the same menu. Drag-and-drop accepts only the
+    stages a transition of the card's status leads to (they show the transition; the others are greyed out with the
+    reason) and takes that transition. A refused move is reported and the Board reloads. New tasks are created in To Do.
+    Task lists (Backlog, My tasks…) show the status.
+  - **Server:** every route that changes a task's stage or status (task update `{ substatus }` or `{ status }`, Board move,
+    task creation) checks the workflow; permissions to move a task are unchanged (assignee, creator, Team Lead of the
+    project/epic, Managers). The status is stored in `issues.substatus` (added automatically at startup).
+  - **Startup check:** when the server starts it brings every project to exactly these stages and gives every task a
+    status of its stage. Projects that are already standard are not touched. Otherwise a stage with a standard name (or
+    key) is kept with its key and renamed/re-categorised, missing stages are added, and tasks in any other stage move to
+    the closest stage by category (done → Done, todo → To Do, in review → In Testing, in progress → In Progress; unknown
+    stage → To Do), at the bottom of the column. A task without a valid status for its stage gets the stage's first
+    status. Every change is printed as `[workflow] KEY: …`; no task, comment or test result is deleted.
+  - Tests: `cd server && npm run test:workflow` (uses a temporary database).
 
 ## Prerequisites
 - Node.js 18+
@@ -183,10 +227,10 @@ client/
 | POST | /api/projects/:id/versions | Create a version `{ name, start_date, end_date, goal? }` (Super Admin, client Manager) |
 | PATCH / DELETE | /api/projects/:id/versions/:versionId | Edit / delete (`?move_to=<versionId>` when it has tasks) |
 | POST | /api/projects/:id/versions/:versionId/move-unfinished | `{ to_version_id }` moves unfinished work |
-| PUT | /api/projects/:id/stages | Replace stages `{ stages: [{ key?, name, category }], moves: { removedKey: index } }` |
+| PUT | /api/projects/:id/stages · /transitions | Always refused (400): stages, statuses and transitions are fixed. GET /api/projects/:id includes `stages` and `workflow` |
 | GET/POST | /api/projects/:id/issues | List (filters: version, search, status, type, priority, assignee, epic) / create (`version_id`) |
-| GET/PATCH/DELETE | /api/issues/:id | Issue details (GET includes comments) |
-| PATCH | /api/issues/:id/move | Board move `{ status, position }` |
+| GET/PATCH/DELETE | /api/issues/:id | Issue details (GET includes comments and the `workflow`); PATCH `{ substatus }` (a status) or `{ status }` (a stage) must be an allowed transition (400 `NO_TRANSITION`, or `TESTS_NOT_PASSED` before Done) |
+| PATCH | /api/issues/:id/move | Board move `{ status, position, substatus? }` (drag-and-drop and the card dropdown); same workflow checks as PATCH /api/issues/:id |
 | GET | /api/issues/mine | Open tasks assigned to me |
 | GET/POST | /api/projects/:id/test-plans | Test scripts of a project / create `{ name, description, steps: [{ action, test_data, expected }] }` |
 | GET/PUT/DELETE | /api/test-plans/:id | Script with steps, sets and tasks / replace / delete (runs on tasks are kept) |

@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { DEFAULT_STAGES, insertStages } = require('./stages');
+const { insertStages, normalizeProjectWorkflow } = require('./stages');
 const { localDate, addDays } = require('./versions');
 
 let pool;
@@ -229,6 +229,10 @@ async function migrateCommon() {
   await addColumn('test_runs', 'issue_set_id', 'INTEGER NULL', 'INT NULL', 'issue_test_sets(id) ON DELETE CASCADE');
   await addColumn('test_run_steps', 'comment', 'TEXT', 'TEXT NULL');
   await addColumn('attachments', 'run_step_id', 'INTEGER NULL', 'INT NULL', 'test_run_steps(id) ON DELETE CASCADE');
+  // A task's status inside its stage (e.g. Unit Testing in In Progress); see stages.js.
+  await addColumn('issues', 'substatus', 'TEXT NULL', 'VARCHAR(40) NULL');
+  // The status before Hold / Cancelled, for Resume / Reopen.
+  await addColumn('issues', 'substatus_before', 'TEXT NULL', 'VARCHAR(40) NULL');
   // Where a test script was first created: 'library' (Test Scripts menu), 'task' (from a task) or 'set' (inside a test set).
   await addColumn('test_plans', 'origin', "TEXT NOT NULL DEFAULT 'library'", "VARCHAR(10) NOT NULL DEFAULT 'library'");
   if (pool.dialect === 'sqlite') {
@@ -254,7 +258,8 @@ async function migrateCommon() {
   const [noStages] = await pool.query(
     'SELECT p.id FROM projects p WHERE NOT EXISTS (SELECT 1 FROM project_stages s WHERE s.project_id = p.id)'
   );
-  for (const { id } of noStages) await insertStages(pool, id, DEFAULT_STAGES);
+  for (const { id } of noStages) await insertStages(pool, id);
+  await standardWorkflow();
 
 
   // Give existing accounts an employee code.
@@ -276,6 +281,16 @@ async function migrateCommon() {
   // Super Admins work across all clients, so they are never members of one.
   await pool.query("DELETE FROM team_members WHERE user_id IN (SELECT id FROM users WHERE role = 'super_admin')");
   await fixProjectLeads(pool);
+}
+
+// Every project uses exactly the five standard stages and the standard transitions (see stages.js). Checked at every
+// startup; projects that are already standard are not changed. Any change (stage renamed, stage added, tasks moved out
+// of a stage that goes away, transitions replaced) is printed, so nothing is changed silently.
+async function standardWorkflow() {
+  const [projects] = await pool.query('SELECT id, project_key FROM projects ORDER BY id');
+  for (const p of projects) {
+    await normalizeProjectWorkflow(pool, p.id, (text) => console.log(`[workflow] ${p.project_key}: ${text}`));
+  }
 }
 
 const defaultEmployeeCode = (id) => `EMP${String(id).padStart(4, '0')}`;

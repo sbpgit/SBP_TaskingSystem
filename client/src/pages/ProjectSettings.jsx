@@ -3,92 +3,30 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { useProject, useTeams, useUsers } from '../hooks.js';
-import StageEditor, { withUids } from '../components/StageEditor.jsx';
 import { InfoTip } from '../components/Bits.jsx';
+import { WorkflowSummary } from '../components/Workflow.jsx';
 
-// The project's stages. Removing a stage that still has tasks asks where to move them.
-function StagesSettings({ project, onSaved }) {
-  const canManage = !!project.can_edit_settings; // also the project's Team Lead
-  const [stages, setStages] = useState(() => withUids(project.stages || []));
-  const [moves, setMoves] = useState({}); // removed stage key -> uid of the stage its tasks go to
-  const [msg, setMsg] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setStages(withUids(project.stages || []));
-    setMoves({});
-  }, [project.stages]);
-
-  const keptKeys = new Set(stages.filter((s) => s.key).map((s) => s.key));
-  const removedWithTasks = (project.stages || []).filter((s) => !keptKeys.has(s.key) && s.task_count > 0);
-  const original = JSON.stringify((project.stages || []).map(({ key, name, category }) => [key, name, category]));
-  const changed = JSON.stringify(stages.map(({ key, name, category }) => [key || null, name, category])) !== original;
-
-  const save = async () => {
-    setMsg('');
-    setError('');
-    const missing = removedWithTasks.find((s) => !stages.some((r) => r.uid === moves[s.key]));
-    if (missing) return setError(`Choose where to move the tasks in "${missing.name}"`);
-    setSaving(true);
-    try {
-      const body = {
-        stages: stages.map(({ key, name, category }) => ({ key, name, category })),
-        moves: Object.fromEntries(removedWithTasks.map((s) => [s.key, stages.findIndex((r) => r.uid === moves[s.key])])),
-      };
-      onSaved(await api(`/projects/${project.id}/stages`, { method: 'PUT', body }));
-      setMsg('Stages saved.');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
+// Stages and workflow: the same for every project, shown read-only.
+function WorkflowSection({ project }) {
   return (
-    <div className="settings-section" id="stages">
+    <div className="settings-section" id="workflow">
       <h2>
-        Stages
-        <InfoTip title="About stages">
-          The Board shows one column per stage. Each stage counts as To do, In progress, In review or Done; a task in a
-          Done stage is finished.{' '}
-          {canManage
-            ? 'Rename, reorder, add or remove stages here.'
-            : `Only a Super Admin, a Manager of ${project.team_name || 'this client'} or the project lead can change the stages.`}
+        Stages and workflow
+        <InfoTip title="About stages and the workflow">
+          <p>
+            Every project uses the stages To Do, In Design, In Progress, In Testing and Done. A task moves only through the
+            Inside each stage a task has a status (To Do: Backlog, Ready; In Design: Selected for Development; In Progress:
+            In Development, Unit Testing, Research). A task moves only through the named transitions below (for example
+            &quot;Start Unit Testing → Unit Testing&quot;): in a task, the status button lists the transitions from its current
+            status, and on the Board a card can be dropped only on the stages they lead to.
+          </p>
+          <p>A task can enter Done only when all its test scripts have passed. The stages, statuses and transitions cannot be changed.</p>
         </InfoTip>
       </h2>
-      {error && <div className="alert">{error}</div>}
-      {msg && !changed && <div className="alert alert-ok">{msg}</div>}
-      <StageEditor stages={stages} onChange={setStages} disabled={!canManage} />
-      {removedWithTasks.length > 0 && (
-        <div className="stage-moves">
-          {removedWithTasks.map((s) => (
-            <label key={s.key}>
-              Move the {s.task_count} task{s.task_count === 1 ? '' : 's'} in "{s.name}" to
-              <select value={moves[s.key] || ''} onChange={(e) => setMoves({ ...moves, [s.key]: Number(e.target.value) || '' })}>
-                <option value="">Choose a stage…</option>
-                {stages.map((r, i) => (
-                  <option key={r.uid} value={r.uid}>
-                    {r.name || `Stage ${i + 1}`}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
-        </div>
-      )}
-      {canManage && (
-        <div className="form-actions left">
-          <button type="button" className="btn btn-primary" onClick={save} disabled={saving || !changed}>
-            {saving ? 'Saving…' : 'Save stages'}
-          </button>
-          {changed && (
-            <button type="button" className="btn btn-subtle" onClick={() => { setStages(withUids(project.stages || [])); setMoves({}); setError(''); }}>
-              Undo changes
-            </button>
-          )}
-        </div>
-      )}
+      <p className="muted small">
+        {(project.stages || []).map((s) => `${s.name}: ${s.task_count} task${s.task_count === 1 ? '' : 's'}`).join(' · ')}
+      </p>
+      <WorkflowSummary stages={project.stages || []} workflow={project.workflow} />
     </div>
   );
 }
@@ -121,7 +59,7 @@ export default function ProjectSettings() {
   // "Edit stages" on the Board links to #stages.
   const loaded = !!project;
   useEffect(() => {
-    if (loaded && hash === '#stages') document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: 'smooth' });
+    if (loaded && (hash === '#stages' || hash === '#workflow')) document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' });
   }, [loaded, hash]);
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -230,7 +168,7 @@ export default function ProjectSettings() {
         </fieldset>
       </form>
 
-      <StagesSettings project={project} onSaved={setProject} />
+      <WorkflowSection project={project} />
 
       {canManage && (
         <div className="danger-zone">

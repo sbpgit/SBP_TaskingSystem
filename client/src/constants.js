@@ -1,18 +1,3 @@
-// Every project has its own stages (Board columns). New projects start with these; Super Admins and the
-// client's Managers can rename, reorder, add or remove them. The category drives counts and progress.
-export const DEFAULT_STAGES = [
-  { name: 'To Do', category: 'todo' },
-  { name: 'In Progress', category: 'in_progress' },
-  { name: 'In Review', category: 'in_review' },
-  { name: 'Done', category: 'done' },
-];
-export const STAGE_CATEGORIES = [
-  { value: 'todo', label: 'Not started' },
-  { value: 'in_progress', label: 'In progress' },
-  { value: 'in_review', label: 'In review' },
-  { value: 'done', label: 'Done' },
-];
-
 export const TYPES = [
   { value: 'task', label: 'Task', icon: '✔', color: '#4bade8' },
   { value: 'bug', label: 'Bug', icon: '●', color: '#e5493a' },

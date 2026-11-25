@@ -14,7 +14,6 @@ export default function CreateIssueModal({
   projectId,
   users,
   canManage = false,
-  defaultStatus = '', // a stage key of the project; empty = the project's first stage
   defaultType = 'task',
   defaultEpicId = '',
   childOfEpic = false, // created from an epic: type cannot be epic and the epic is fixed
@@ -40,7 +39,6 @@ export default function CreateIssueModal({
     description: '',
     type: typeAllowed(defaultType) ? defaultType : 'task',
     priority: 'medium',
-    status: defaultStatus,
     assignee_id: '',
     due_date: '',
     epic_id: defaultEpicId ? String(defaultEpicId) : '',
@@ -113,14 +111,8 @@ export default function CreateIssueModal({
             </select>
           </label>
           <label>
-            Status
-            <select value={form.status} onChange={set('status')}>
-              {stages.map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            Stage
+            <input value={stages[0]?.name || 'To Do'} disabled title="New tasks start in To Do; move them with the workflow" />
           </label>
         </div>
         <div className="form-row">

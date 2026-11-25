@@ -4,8 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { formatDate, useTeams, useUsers } from '../hooks.js';
 import { Avatar, Modal } from '../components/Bits.jsx';
-import StageEditor, { withUids } from '../components/StageEditor.jsx';
-import { DEFAULT_STAGES } from '../constants.js';
+import { STANDARD_STAGES, STANDARD_WORKFLOW, WorkflowSummary } from '../components/Workflow.jsx';
 import { newVersionDraft, VersionFields } from '../components/VersionsSettings.jsx';
 
 function suggestKey(name) {
@@ -18,11 +17,11 @@ function suggestKey(name) {
 const WIZARD_STEPS = [
   { title: 'Details', sub: 'Client, name, key and lead' },
   { title: 'First version', sub: 'The first sprint and its dates' },
-  { title: 'Stages', sub: 'The Board columns' },
+  { title: 'Workflow', sub: 'Stages and summary' },
 ];
 
 // Checks one step of the wizard; returns an error message or ''.
-function checkStep(step, { teamId, name, key, version, stages }) {
+function checkStep(step, { teamId, name, key, version }) {
   if (step === 0) {
     if (!teamId) return 'Select the client this project belongs to';
     if (!name.trim()) return 'Enter the project name';
@@ -32,14 +31,6 @@ function checkStep(step, { teamId, name, key, version, stages }) {
     if (!version.name.trim()) return 'Enter a name for the first version';
     if (!version.start_date || !version.end_date) return 'Choose the start and end date of the first version';
     if (version.end_date < version.start_date) return 'The end date must be on or after the start date';
-  }
-  if (step === 2) {
-    if (stages.length < 2) return 'A project needs at least 2 stages';
-    if (stages.some((s) => !s.name.trim())) return 'Every stage needs a name';
-    const names = stages.map((s) => s.name.trim().toLowerCase());
-    if (new Set(names).size !== names.length) return 'Two stages have the same name';
-    if (!stages.some((s) => s.category === 'done')) return 'At least one stage must count as Done';
-    if (stages.every((s) => s.category === 'done')) return 'At least one stage must be open (not Done)';
   }
   return '';
 }
@@ -58,13 +49,12 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
   const [keyTouched, setKeyTouched] = useState(false);
   const [description, setDescription] = useState('');
   const [leadId, setLeadId] = useState('');
-  const [stages, setStages] = useState(() => withUids(DEFAULT_STAGES));
   const [version, setVersion] = useState(() => newVersionDraft()); // first version (sprint): Version 1, two weeks from today
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const people = useUsers(teamId);
   const leads = people.filter((u) => u.role === 'team_lead' || u.role === 'manager');
-  const values = { teamId, name, key, version, stages };
+  const values = { teamId, name, key, version };
   const last = step === WIZARD_STEPS.length - 1;
 
   const goTo = (target) => {
@@ -101,7 +91,6 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
             description,
             team_id: Number(teamId),
             lead_id: leadId ? Number(leadId) : null,
-            stages: stages.map(({ name: n, category }) => ({ name: n, category })),
             version,
           },
         })
@@ -204,8 +193,8 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
                 ))}
               </select>
               <span className="muted small hint">
-                A Team Lead set as project lead manages all epics and tasks in this project and can change its name,
-                description and stages.
+                A Team Lead set as project lead manages all epics and tasks in this project and can change its name and
+                description.
               </span>
             </label>
           </>
@@ -223,7 +212,10 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
 
         {step === 2 && (
           <>
-            <StageEditor stages={stages} onChange={setStages} />
+            <p className="muted small hint">
+              Every project uses these stages and statuses, and a task moves between them only through the named transitions.
+            </p>
+            <WorkflowSummary stages={STANDARD_STAGES} workflow={STANDARD_WORKFLOW} />
             <div className="wizard-summary">
               <div className="form-section-title">Summary</div>
               <dl>
@@ -238,7 +230,7 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
                   {version.name} · {formatDate(version.start_date)} – {formatDate(version.end_date)}
                 </dd>
                 <dt>Stages</dt>
-                <dd>{stages.map((s) => s.name || '(unnamed)').join(' → ')}</dd>
+                <dd>{STANDARD_STAGES.map((s) => s.name).join(' → ')}</dd>
               </dl>
             </div>
           </>

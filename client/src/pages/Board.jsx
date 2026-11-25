@@ -8,6 +8,7 @@ import { Avatar, EpicChip, EpicProgress, PriorityIcon, TypeIcon } from '../compo
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import VersionBar from '../components/VersionBar.jsx';
+import { movesFrom, StatusMenu, statusOf } from '../components/Workflow.jsx';
 
 export default function Board() {
   const { projectId } = useParams();
@@ -54,6 +55,34 @@ export default function Board() {
   });
   const epics = issues.filter((i) => i.type === 'epic');
 
+  // While dragging, a task can be dropped only on the stages its workflow allows (and back in its own column).
+  // The transitions of the dragged card's status that lead to another stage, by stage (the first one per stage).
+  const workflow = project?.workflow;
+  const dragIssue = dragId ? issues.find((i) => i.id === dragId) : null;
+  const dragFrom = dragIssue?.status || null;
+  const dragStatus = dragIssue ? statusOf(workflow, dragIssue) : null;
+  // (Hold / Cancel are never taken by a drop; Resume stays in the stage, Reopen of a cancelled task goes back to its stage.)
+  const moves = dragStatus ? movesFrom(workflow, dragStatus.key, dragIssue).filter((m) => !m.side && m.to.stage_key && m.to.stage_key !== dragFrom) : [];
+  const moveTo = {};
+  for (const m of moves) if (!(m.to.stage_key in moveTo)) moveTo[m.to.stage_key] = m;
+  const canDropIn = (key) => !dragId || key === dragFrom || key in moveTo;
+  const stageName = (key) => stages.find((x) => x.key === key)?.name || key;
+  const dropHint = dragFrom
+    ? moves.length
+      ? `From ${dragStatus?.name} a task can go to: ${moves.map((m) => `${m.name} → ${m.to.name} (${stageName(m.to.stage_key)})`).join(', ')}`
+      : `There are no transitions from ${dragStatus?.name} to another stage`
+    : '';
+
+  // The card's stage dropdown: the move goes to the bottom of the new column. Errors are shown in the menu (thrown).
+  const moveByMenu = async (issue, substatus) => {
+    try {
+      await api(`/issues/${issue.id}/move`, { method: 'PATCH', body: { substatus } });
+      setError('');
+    } finally {
+      load();
+    }
+  };
+
   const column = (status) =>
     visible.filter((i) => i.status === status).sort((a, b) => a.position - b.position || b.id - a.id);
 
@@ -62,7 +91,7 @@ export default function Board() {
     const target = dropTarget;
     setDragId(null);
     setDropTarget(null);
-    if (!id || !target) return;
+    if (!id || !target || !canDropIn(status)) return;
 
     // Translate the index within the (possibly filtered) column to an index within the full column.
     const fullCol = issues
@@ -82,14 +111,18 @@ export default function Board() {
     );
 
     try {
-      await api(`/issues/${id}/move`, { method: 'PATCH', body: { status, position } });
+      // Dropped on another column: the transition into that stage decides the new status.
+      const substatus = status !== moved.status ? moveTo[status]?.to.key : undefined;
+      await api(`/issues/${id}/move`, { method: 'PATCH', body: { status, position, substatus } });
+      setError('');
     } catch (e) {
-      setError(e.message);
+      setError(`${moved.key} was not moved: ${e.message}`);
     }
     load();
   };
 
   const onDragOverCard = (e, status, index) => {
+    if (!canDropIn(status)) return;
     e.preventDefault();
     const rect = e.currentTarget.getBoundingClientRect();
     const after = e.clientY > rect.top + rect.height / 2;
@@ -180,7 +213,7 @@ export default function Board() {
 
       {project?.can_edit_settings && (
         <p className="muted small">
-          {stages.length} stages · <Link to={`/projects/${projectId}/settings#stages`}>Edit stages</Link>
+          {stages.length} stages · <Link to={`/projects/${projectId}/settings#workflow`}>View workflow</Link>
         </p>
       )}
       <div className="board">
@@ -189,8 +222,14 @@ export default function Board() {
           return (
             <div
               key={s.key}
-              className={`column ${dropTarget?.status === s.key ? 'drop-active' : ''}`}
+              className={`column ${dropTarget?.status === s.key ? 'drop-active' : ''} ${dragId && !canDropIn(s.key) ? 'drop-blocked' : ''} ${
+                dragId && s.key in moveTo ? 'drop-allowed' : ''
+              }`}
               onDragOver={(e) => {
+                if (!canDropIn(s.key)) {
+                  if (dropTarget?.status === s.key) setDropTarget(null);
+                  return; // not a transition of the workflow: no drop here
+                }
                 e.preventDefault();
                 if (e.target === e.currentTarget || e.target.classList.contains('column-cards')) {
                   const count = items.filter((i) => i.id !== dragId).length;
@@ -206,12 +245,18 @@ export default function Board() {
                 <span className={`stage-dot stage-${s.category}`} />
                 {s.name} <span className="count">{items.length}</span>
               </div>
+              {dragId && s.key in moveTo && <div className="column-move">{moveTo[s.key].name} → {moveTo[s.key].to.name}</div>}
+              {dragId && !canDropIn(s.key) && (
+                <div className="column-move blocked" title={dropHint}>
+                  Not a next step from {dragStatus?.name}
+                </div>
+              )}
               <div className="column-cards">
                 {items.map((issue, index) => (
                   <div
                     key={issue.id}
                     data-id={issue.id}
-                    className={`card ${dragId === issue.id ? 'dragging' : ''} ${
+                    className={`card ${dragId === issue.id ? 'dragging' : ''} ${issue.substatus === 'hold' ? 'card-hold' : ''} ${issue.substatus === 'cancelled' ? 'card-cancelled' : ''} ${
                       dropTarget?.status === s.key &&
                       items.filter((i) => i.id !== dragId)[dropTarget.index]?.id === issue.id
                         ? 'drop-before'
@@ -239,6 +284,14 @@ export default function Board() {
                     {issue.type === 'epic' && (
                       <EpicProgress compact total={issue.child_count} done={issue.child_done} active={issue.child_active} />
                     )}
+                    <StatusMenu
+                      compact
+                      issue={issue}
+                      stages={stages}
+                      workflow={workflow}
+                      canMove={!!issue.can_edit}
+                      onMove={(status) => moveByMenu(issue, status)}
+                    />
                     <div className="card-footer">
                       <span className="inline-user">
                         <TypeIcon type={issue.type} />
@@ -269,7 +322,7 @@ export default function Board() {
                 {dropTarget?.status === s.key &&
                   dropTarget.index >= items.filter((i) => i.id !== dragId).length && <div className="drop-indicator" />}
               </div>
-              {canCreate && (
+              {canCreate && s.key === stages[0]?.key && (
                 <button className="add-card" onClick={() => setCreatingIn(s.key)}>
                   + Create task
                 </button>
@@ -284,7 +337,6 @@ export default function Board() {
           projectId={projectId}
           users={users}
           canManage={canManage}
-          defaultStatus={creatingIn}
           versionId={versionId}
           onClose={() => setCreatingIn(null)}
           defaultEpicId={epicFilter && epicFilter !== 'none' ? epicFilter : ''}

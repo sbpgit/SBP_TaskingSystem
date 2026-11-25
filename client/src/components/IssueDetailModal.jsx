@@ -6,6 +6,7 @@ import { formatDate, formatDateTime, useEpics, useUsers } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, Modal, PriorityIcon, StatusPill, TypeIcon } from './Bits.jsx';
 import CreateIssueModal from './CreateIssueModal.jsx';
 import TestRuns from './TestRuns.jsx';
+import { StatusMenu } from './Workflow.jsx';
 import Attachments from './Attachments.jsx';
 
 export default function IssueDetailModal({ issueId, onClose, onChanged, onDeleted }) {
@@ -349,18 +350,18 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
           </div>
 
           <div className="issue-side">
-            <select
-              className={`status-select status-${issue.status_category || 'todo'}`}
-              value={issue.status}
-              disabled={!canEdit}
-              onChange={(e) => update({ status: e.target.value })}
-            >
-              {(issue.stages || []).map((s) => (
-                <option key={s.key} value={s.key}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <StatusMenu
+              issue={issue}
+              stages={issue.stages || []}
+              workflow={issue.workflow}
+              canMove={canEdit}
+              onMove={async (substatus) => {
+                setError('');
+                const updated = await api(`/issues/${currentId}`, { method: 'PATCH', body: { substatus } });
+                setIssue((prev) => ({ ...prev, ...updated }));
+                onChanged?.(updated);
+              }}
+            />
 
             <div className="details-box">
               <div className="details-title">Details</div>

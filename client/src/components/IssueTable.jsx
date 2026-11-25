@@ -41,7 +41,7 @@ export default function IssueTable({ issues, onSelect, showProject }) {
               </td>
             )}
             <td>
-              <StatusPill category={i.status_category} label={i.status_name || i.status} />
+              <StatusPill category={i.status_category} label={i.substatus_name || i.status_name || i.status} />
             </td>
             <td>
               <PriorityIcon priority={i.priority} withLabel />

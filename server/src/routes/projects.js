@@ -1,6 +1,6 @@
 const express = require('express');
 const { getPool, fixProjectLeads, isTeamMember, MEMBER_PROJECT_SQL, seesProject } = require('../db');
-const { DEFAULT_STAGES, isDone, getStages, validateStages, assignKeys, insertStages } = require('../stages');
+const { STANDARD_STAGES, isDone, getStages, insertStages, workflowFor } = require('../stages');
 const { getVersions, currentVersion, validateVersion, defaultVersion, insertVersion } = require('../versions');
 const {
   isSuperAdmin,
@@ -65,6 +65,7 @@ async function fetchProject(db, id) {
   return {
     ...rows[0],
     stages: await getStages(db, id, { withCounts: true }),
+    workflow: workflowFor(await getStages(db, id)),
     versions,
     current_version_id: currentVersion(versions)?.id ?? null, // the version pages open on
   };
@@ -119,9 +120,8 @@ router.post('/', async (req, res) => {
   if (leadError) return res.status(400).json({ error: leadError });
   const [exists] = await db.query('SELECT id FROM projects WHERE project_key = ?', [projectKey]);
   if (exists.length) return res.status(409).json({ error: `Project key ${projectKey} is already in use` });
-  // Stages are optional when creating; without them the project gets To Do, In Progress, In Review, Done.
-  const checked = stages === undefined ? { stages: DEFAULT_STAGES } : validateStages(stages);
-  if (checked.error) return res.status(400).json({ error: checked.error });
+  // Every project gets the five standard stages. A list sent anyway must be exactly those.
+  if (stages !== undefined && !sameAsStandard(stages)) return res.status(400).json({ error: FIXED_STAGES });
   // The first version (sprint). Optional; defaults to "Version 1" for two weeks from today.
   const firstVersion = version ? validateVersion({ ...defaultVersion(), ...version }) : { version: defaultVersion() };
   if (firstVersion.error) return res.status(400).json({ error: firstVersion.error });
@@ -134,7 +134,7 @@ router.post('/', async (req, res) => {
       'INSERT INTO projects (project_key, name, description, team_id, lead_id) VALUES (?, ?, ?, ?, ?)',
       [projectKey, name.trim(), description || null, teamId, lead_id || null]
     );
-    await insertStages(conn, result.insertId, checked.stages.map((s) => ({ ...s, key: stages === undefined ? s.key : null })));
+    await insertStages(conn, result.insertId);
     await insertVersion(conn, result.insertId, firstVersion.version);
     await conn.commit();
   } catch (err) {
@@ -189,71 +189,15 @@ router.patch('/:id', async (req, res) => {
   res.json(withPerm(req.user)(await fetchProject(db, project.id)));
 });
 
-// Replace the project's stages (Super Admins, the client's Managers and the project's Team Lead).
-// Body: { stages: [{ key?, name, category }] in board order (no key = a new stage),
-//         moves: { <key of a removed stage>: <index in stages> } for every removed stage that still has tasks }.
-router.put('/:id/stages', async (req, res) => {
-  const db = getPool();
-  const project = await fetchProject(db, req.params.id);
-  if (!project) return res.status(404).json({ error: 'Project not found' });
-  if (!canEditProjectSettings(req.user, project)) {
-    return res.status(403).json({ error: "Only a Super Admin, this client's Manager or the project's lead can change stages" });
-  }
-
-  const checked = validateStages(req.body?.stages);
-  if (checked.error) return res.status(400).json({ error: checked.error });
-  const current = project.stages;
-  const currentKeys = current.map((s) => s.key);
-  for (const s of checked.stages) {
-    if (s.key && !currentKeys.includes(s.key)) return res.status(400).json({ error: `Stage "${s.name}" was not found. Reload the page and try again.` });
-  }
-  if (new Set(checked.stages.filter((s) => s.key).map((s) => s.key)).size !== checked.stages.filter((s) => s.key).length) {
-    return res.status(400).json({ error: 'The same stage appears twice' });
-  }
-  const next = assignKeys(checked.stages, currentKeys);
-  const kept = new Set(next.map((s) => s.key));
-  const removed = current.filter((s) => !kept.has(s.key));
-  const moves = req.body?.moves || {};
-  for (const s of removed) {
-    if (!s.task_count) continue;
-    const target = next.at(Number(moves[s.key]));
-    if (moves[s.key] === undefined || moves[s.key] === null || !target) {
-      return res.status(400).json({ error: `Choose where to move the ${s.task_count} task${s.task_count === 1 ? '' : 's'} in "${s.name}"` });
-    }
-  }
-
-  const conn = await db.getConnection();
-  try {
-    await conn.beginTransaction();
-    await conn.query('SELECT id FROM projects WHERE id = ? FOR UPDATE', [project.id]);
-    for (const [i, s] of next.entries()) {
-      if (currentKeys.includes(s.key)) {
-        await conn.query('UPDATE project_stages SET name = ?, category = ?, position = ? WHERE project_id = ? AND stage_key = ?', [s.name, s.category, i, project.id, s.key]);
-      } else {
-        await conn.query('INSERT INTO project_stages (project_id, stage_key, name, category, position) VALUES (?, ?, ?, ?, ?)', [project.id, s.key, s.name, s.category, i]);
-      }
-    }
-    for (const s of removed) {
-      if (s.task_count) {
-        const target = next.at(Number(moves[s.key])).key;
-        // Moved tasks go to the bottom of the target column, keeping their order.
-        const [[{ maxPos }]] = await conn.query('SELECT COALESCE(MAX(position), -1) AS maxPos FROM issues WHERE project_id = ? AND status = ?', [project.id, target]);
-        const [moving] = await conn.query('SELECT id FROM issues WHERE project_id = ? AND status = ? ORDER BY position, id', [project.id, s.key]);
-        for (const [i, { id }] of moving.entries()) {
-          await conn.query('UPDATE issues SET status = ?, position = ? WHERE id = ?', [target, maxPos + 1 + i, id]);
-        }
-      }
-      await conn.query('DELETE FROM project_stages WHERE project_id = ? AND stage_key = ?', [project.id, s.key]);
-    }
-    await conn.commit();
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
-  }
-  res.json(withPerm(req.user)(await fetchProject(db, project.id)));
-});
+// Stages and transitions are the same for every project (see stages.js) and cannot be changed.
+const FIXED_STAGES = 'Every project uses the stages To Do, In Design, In Progress, In Testing and Done; they cannot be changed';
+const FIXED_WORKFLOW = 'Every project uses the same workflow (named transitions between its five stages); it cannot be changed';
+const sameAsStandard = (list) =>
+  Array.isArray(list) &&
+  list.length === STANDARD_STAGES.length &&
+  list.every((s, i) => String(s?.name || '').trim() === STANDARD_STAGES[i].name && (!s.category || s.category === STANDARD_STAGES[i].category));
+router.put('/:id/stages', (req, res) => res.status(400).json({ error: FIXED_STAGES }));
+router.put('/:id/transitions', (req, res) => res.status(400).json({ error: FIXED_WORKFLOW }));
 
 // ---- Versions (Super Admins and the client's Managers) ----
 const NO_VERSIONS = "Only a Super Admin or this client's Manager can manage versions";

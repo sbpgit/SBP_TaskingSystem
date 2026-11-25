@@ -7,7 +7,8 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seed": "node src/seed.js",
-    "sample:tests": "node src/sample-tests.js"
+    "sample:tests": "node src/sample-tests.js",
+    "test:workflow": "node tests/workflow.test.mjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

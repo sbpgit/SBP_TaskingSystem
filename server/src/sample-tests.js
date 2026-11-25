@@ -6,6 +6,7 @@
 //   - sample epics, stories, tasks and bugs in those versions (titles end with "· sample")
 //   - test scripts (some with a description image and document) and test sets
 //   - scripts and sets on sample tasks, partly executed: passed, failed (with a linked defect and evidence), blocked
+//   - tasks in every stage of the workflow: To Do, In Design, In Progress, In Testing and Done
 // Running it again skips everything that already exists (matched by name / title).
 require('dotenv').config();
 const fs = require('fs');
@@ -95,6 +96,18 @@ const PROJECTS = {
       { name: 'Version 3', goal: 'Order tracking', offset: 15 },
     ],
     tasks: [
+      { key: 'cookies', v: 2, type: 'task', title: 'Cookie consent banner', status: 'todo', assignee: 'meera@example.com' },
+      { key: 'estimate', v: 2, type: 'story', title: 'Show the delivery estimate on the product page', status: 'in_design', assignee: 'alice@example.com' },
+      { key: 'filters', v: 2, type: 'story', title: 'Filter order history by date and status', status: 'in_progress', priority: 'high', assignee: 'bob@example.com' },
+      { key: 'strength', v: 2, type: 'task', title: 'Password strength meter on sign-up', status: 'in_review', assignee: 'meera@example.com' },
+      { key: 'footer', v: 2, type: 'bug', title: 'Broken Terms link in the footer', status: 'done', priority: 'low', assignee: 'bob@example.com' },
+      { key: 'wishlist', v: 3, type: 'story', title: 'Save products to a wishlist', status: 'todo' },
+      { key: 'checkout', v: 2, type: 'story', title: 'Design the new one-page checkout', status: 'in_design', priority: 'high', assignee: 'alice@example.com' },
+      { key: 'captcha', v: 2, type: 'task', title: 'Add a captcha after 3 failed logins', status: 'in_review', assignee: 'bob@example.com' },
+      { key: 'ci', v: 1, type: 'task', title: 'Set up the CI pipeline for the portal', status: 'done', assignee: 'meera@example.com' },
+      { key: 'sms', v: 2, type: 'task', title: 'Integrate the SMS provider for OTP (waiting for vendor contract)', status: 'todo', priority: 'high', assignee: 'bob@example.com' },
+      { key: 'ie11', v: 2, type: 'task', title: 'Support Internet Explorer 11', status: 'done', priority: 'low', assignee: 'meera@example.com' },
+      { key: 'faq', v: 2, type: 'story', title: 'Searchable FAQ page', status: 'in_design', assignee: 'alice@example.com' },
       { key: 'login', v: 1, type: 'story', title: 'Customers log in with email and password', status: 'in_review', priority: 'high', assignee: 'bob@example.com' },
       { key: 'profile', v: 1, type: 'task', title: 'Profile page shows saved addresses', status: 'in_progress', assignee: 'meera@example.com' },
       { key: 'secEpic', v: 2, type: 'epic', title: 'Account security hardening', status: 'in_progress', priority: 'high', assignee: 'alice@example.com' },
@@ -174,6 +187,8 @@ const PROJECTS = {
       },
       { task: 'invoice', script: 'Download invoice PDF' }, // not started
       { task: 'profile', script: 'Update profile details', results: { 'Update profile details': ['pass'] } },
+      { task: 'captcha', script: 'Login with valid credentials', results: { 'Login with valid credentials': 'pass' } },
+      { task: 'strength', script: 'Login with valid credentials' },
     ],
   },
 
@@ -184,6 +199,16 @@ const PROJECTS = {
       { name: 'Version 3', goal: 'Biometric login', offset: 15 },
     ],
     tasks: [
+      { key: 'sound', v: 2, type: 'task', title: 'Notification sound setting', status: 'todo', assignee: 'bob@example.com' },
+      { key: 'lang', v: 2, type: 'story', title: 'Language switcher (English / Hindi)', status: 'in_design', assignee: 'arjun@example.com' },
+      { key: 'trackno', v: 2, type: 'task', title: 'Order details show the tracking number', status: 'in_review', assignee: 'meera@example.com' },
+      { key: 'button', v: 2, type: 'bug', title: 'Login button cut off on small phones', status: 'done', assignee: 'bob@example.com' },
+      { key: 'reorder', v: 3, type: 'story', title: 'Reorder a previous order in one tap', status: 'todo' },
+      { key: 'trackui', v: 2, type: 'story', title: 'Redesign the order tracking screen', status: 'in_design', assignee: 'arjun@example.com' },
+      { key: 'icon', v: 1, type: 'task', title: 'Refresh the app icon and splash screen', status: 'done', assignee: 'meera@example.com' },
+      { key: 'applepay', v: 2, type: 'story', title: 'Pay with Apple Pay (waiting for merchant ID)', status: 'todo', assignee: 'bob@example.com' },
+      { key: 'tablet', v: 2, type: 'task', title: 'Tablet layout for the order list', status: 'done', priority: 'low' },
+      { key: 'darkmode', v: 2, type: 'task', title: 'Dark mode for the app', status: 'in_progress', assignee: 'meera@example.com' },
       { key: 'otp', v: 1, type: 'story', title: 'Log in with a one-time password (OTP)', status: 'in_progress', priority: 'high', assignee: 'meera@example.com' },
       { key: 'pushEpic', v: 2, type: 'epic', title: 'Push notifications', status: 'todo', assignee: 'arjun@example.com' },
       { key: 'push', v: 2, type: 'story', epic: 'pushEpic', title: 'Tapping a notification opens the order', status: 'todo', assignee: 'bob@example.com' },
@@ -227,6 +252,12 @@ const PROJECTS = {
         failure: { actual: 'No SMS arrives on the test device.', comment: 'Blocked: the SMS gateway test account has no credit.' },
       },
       { task: 'offline', script: 'Offline mode shows cached orders' },
+      {
+        task: 'darkmode',
+        script: 'Offline mode shows cached orders',
+        results: { 'Offline mode shows cached orders': ['pass', 'fail'] },
+        failure: { actual: 'The "Offline" label is white on white in dark mode.', comment: 'Label colour is hard-coded.', bug: 'Offline label not visible in dark mode' },
+      },
     ],
   },
 
@@ -237,6 +268,15 @@ const PROJECTS = {
       { name: 'Version 3', goal: 'Finance dataset access', offset: 15 },
     ],
     tasks: [
+      { key: 'monthly', v: 2, type: 'task', title: 'Monthly revenue report', status: 'todo', assignee: 'meera@example.com' },
+      { key: 'alert', v: 2, type: 'story', title: 'Alert the team when the nightly load fails', status: 'in_design', assignee: 'alice@example.com' },
+      { key: 'crm', v: 2, type: 'task', title: 'Load the customer master from the CRM', status: 'in_progress', priority: 'high', assignee: 'bob@example.com' },
+      { key: 'region', v: 2, type: 'story', title: 'Region filter on the sales dashboard', status: 'in_review', assignee: 'meera@example.com' },
+      { key: 'dupes', v: 2, type: 'bug', title: 'Duplicate customer rows after the CRM load', status: 'done', assignee: 'bob@example.com' },
+      { key: 'returns', v: 2, type: 'story', title: 'Data model for product returns', status: 'in_design', assignee: 'alice@example.com' },
+      { key: 'backup', v: 1, type: 'task', title: 'Daily backup of the warehouse', status: 'done', assignee: 'meera@example.com' },
+      { key: 'archive', v: 2, type: 'task', title: 'Archive sales data older than 5 years (legal review pending)', status: 'todo', assignee: 'bob@example.com' },
+      { key: 'rawexcel', v: 2, type: 'task', title: 'Excel export of raw tables', status: 'done', priority: 'low' },
       { key: 'etl', v: 1, type: 'task', title: 'Nightly sales load into the warehouse', status: 'in_review', assignee: 'meera@example.com' },
       { key: 'dash', v: 2, type: 'story', title: 'Sales dashboard totals by region', status: 'in_progress', assignee: 'bob@example.com' },
       { key: 'dq', v: 2, type: 'task', title: 'Data quality rules for customer records', status: 'todo', assignee: 'meera@example.com' },
@@ -271,6 +311,7 @@ const PROJECTS = {
     attach: [
       { task: 'etl', script: 'Nightly ETL load completes', results: { 'Nightly ETL load completes': 'pass' } },
       { task: 'dash', set: 'Data release regression' },
+      { task: 'region', script: 'Sales dashboard totals match the source', results: { 'Sales dashboard totals match the source': 'pass' } },
     ],
   },
 };
@@ -294,6 +335,8 @@ async function run() {
     // Stages: the first stage of each category.
     const [stages] = await db.query('SELECT stage_key, category FROM project_stages WHERE project_id = ? ORDER BY position', [project.id]);
     const stageOf = (cat) => (stages.find((s) => s.category === cat) || stages[0]).stage_key;
+    // A stage by its key (e.g. in_design, hold, canceled); else the first stage of that category; else the first stage.
+    const stageKey = (key) => (stages.find((s) => s.stage_key === key) || stages.find((s) => s.category === key) || stages[0]).stage_key;
 
     // Versions: Version 1 is the existing current one; add the others if missing (2 weeks each, from tomorrow).
     const [existing] = await db.query('SELECT id, name, start_date, end_date FROM project_versions WHERE project_id = ? ORDER BY start_date', [project.id]);
@@ -319,7 +362,7 @@ async function run() {
         continue;
       }
       const version = versions[t.v];
-      const status = stageOf(t.status === 'in_review' ? 'in_review' : t.status === 'in_progress' ? 'in_progress' : 'todo');
+      const status = stageKey(t.status);
       await db.query('UPDATE projects SET issue_counter = issue_counter + 1 WHERE id = ?', [project.id]);
       const [[{ issue_counter: number }]] = await db.query('SELECT issue_counter FROM projects WHERE id = ?', [project.id]);
       const [[{ pos }]] = await db.query('SELECT COALESCE(MAX(position), -1) + 1 AS pos FROM issues WHERE project_id = ? AND status = ?', [project.id, status]);

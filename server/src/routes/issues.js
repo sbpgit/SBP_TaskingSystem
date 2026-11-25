@@ -1,6 +1,6 @@
 const express = require('express');
 const { getPool, isTeamMember, seesProject } = require('../db');
-const { isDone, isActive, getStages, stageExists, firstStage } = require('../stages');
+const { isDone, isActive, getStages, firstStage, STATUS, NEW_TASK_STATUSES, workflowFor, resolveMove } = require('../stages');
 const { getVersions, currentVersion, findVersion, dueDateError } = require('../versions');
 const { getRuns, getTaskSets, doneBlockedByTests, plansToAttach, attachPlan, setsToAttach, attachSet } = require('../tests');
 const {
@@ -23,6 +23,7 @@ const router = express.Router();
 const withPerm = (user) => (issue) =>
   issue && {
     ...issue,
+    substatus_name: STATUS[issue.substatus]?.name || issue.status_name, // the status inside the stage
     can_edit: canEditIssue(user, issue),
     can_manage: canManageIssue(user, issue),
     can_change_structure: canManageProjectIssues(user, projectOf(issue)),
@@ -46,7 +47,7 @@ const issueKey = (alias) => `CONCAT(p.project_key, '-', ${typeLetter(alias)}, ${
 const ISSUE_SELECT = `
   SELECT i.id, i.project_id, p.name AS project_name, p.team_id AS project_team_id, p.lead_id AS project_lead_id,
          i.number, ${issueKey('i')} AS \`key\`,
-         i.title, i.description, i.type, i.status, st.name AS status_name, st.category AS status_category,
+         i.title, i.description, i.type, i.status, i.substatus, i.substatus_before, st.name AS status_name, st.category AS status_category,
          st.position AS status_position, i.priority, i.position, i.due_date,
          i.assignee_id, a.name AS assignee_name,
          i.reporter_id, r.name AS reporter_name,
@@ -219,8 +220,15 @@ router.post('/projects/:projectId/issues', async (req, res) => {
 
   const assigneeError = await checkAssignee(db, body.assignee_id, project.team_id);
   if (assigneeError) return res.status(400).json({ error: assigneeError });
-  const status = body.status || (await firstStage(db, project.id));
-  if (!status || !(await stageExists(db, project.id, status))) return res.status(400).json({ error: BAD_STAGE });
+  const status = await firstStage(db, project.id); // new tasks always start in To Do (status Backlog, or Ready)
+  if (!status) return res.status(400).json({ error: BAD_STAGE });
+  if (body.status !== undefined && body.status !== null && body.status !== '' && body.status !== status) {
+    return res.status(400).json({ error: 'New tasks start in To Do. Create the task, then move it with the workflow.', code: 'NO_TRANSITION' });
+  }
+  const substatus = body.substatus ? String(body.substatus) : NEW_TASK_STATUSES[0];
+  if (!NEW_TASK_STATUSES.includes(substatus)) {
+    return res.status(400).json({ error: 'A new task starts as Backlog or Ready', code: 'NO_TRANSITION' });
+  }
 
   // Version: a task in an epic goes into the epic's version; otherwise the chosen one, else the current one.
   let versionId;
@@ -253,11 +261,11 @@ router.post('/projects/:projectId/issues', async (req, res) => {
       [project.id, status]
     );
     [result] = await conn.query(
-      `INSERT INTO issues (project_id, version_id, epic_id, number, title, description, type, status, priority, assignee_id, reporter_id, position, due_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO issues (project_id, version_id, epic_id, number, title, description, type, status, substatus, priority, assignee_id, reporter_id, position, due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         project.id, versionId, epicId, number, body.title.trim(), body.description || null,
-        body.type || 'task', status, body.priority || 'medium',
+        body.type || 'task', status, substatus, body.priority || 'medium',
         body.assignee_id || null, req.user.id, maxPos + 1, body.due_date || null,
       ]
     );
@@ -295,10 +303,11 @@ router.get('/issues/:id', async (req, res) => {
     children = rows.map(withPerm(req.user));
   }
   const stages = await getStages(db, issue.project_id);
+  const workflow = workflowFor(stages);
   const versions = await getVersions(db, issue.project_id);
   const test_runs = await getRuns(db, issue.id);
   const test_sets = await getTaskSets(db, issue.id, test_runs);
-  res.json({ ...withPerm(req.user)(issue), comments, children, stages, versions, test_runs, test_sets });
+  res.json({ ...withPerm(req.user)(issue), comments, children, stages, workflow, versions, test_runs, test_sets });
 });
 
 router.patch('/issues/:id', async (req, res) => {
@@ -356,20 +365,26 @@ router.patch('/issues/:id', async (req, res) => {
     if (epicError) return res.status(400).json({ error: epicError });
   }
 
-  if (body.status !== undefined && body.status !== existing.status && !(await stageExists(db, existing.project_id, body.status))) {
-    return res.status(400).json({ error: BAD_STAGE });
+  // A stage / status change goes through the workflow: { substatus } (a status) or { status } (a stage).
+  let move = null;
+  if (body.status !== undefined || body.substatus !== undefined) {
+    move = await resolveMove(db, existing, body);
+    if (move.error) return res.status(400).json({ error: move.error, code: move.code });
   }
+  delete body.status;
+  delete body.substatus;
   // A new due date must fall inside the task's version (its new one, when it moves).
   if (body.due_date && body.due_date !== existing.due_date) {
     const dueError = dueDateError(await findVersion(db, existing.project_id, newVersion), body.due_date);
     if (dueError) return res.status(400).json({ error: dueError });
   }
-  if (body.status !== undefined) {
-    const blocked = await testsBlockMove(db, existing, body.status);
+  if (move?.changed && !move.cancelled) {
+    // Cancelling closes the task without delivering it, so its tests need not pass.
+    const blocked = await testsBlockMove(db, existing, move.stage);
     if (blocked) return res.status(400).json({ error: blocked, code: 'TESTS_NOT_PASSED' });
   }
 
-  const allowed = ['title', 'description', 'type', 'status', 'priority', 'assignee_id', 'due_date', 'epic_id'];
+  const allowed = ['title', 'description', 'type', 'priority', 'assignee_id', 'due_date', 'epic_id'];
   const fields = [];
   const values = [];
   for (const f of allowed) {
@@ -383,6 +398,10 @@ router.patch('/issues/:id', async (req, res) => {
   if (newVersion !== existing.version_id) {
     fields.push('version_id = ?');
     values.push(newVersion);
+  }
+  if (move?.changed) {
+    fields.push('status = ?', 'substatus = ?', 'substatus_before = ?');
+    values.push(move.stage, move.substatus, move.before);
   }
   if (fields.length) {
     await db.query(`UPDATE issues SET ${fields.join(', ')} WHERE id = ?`, [...values, req.params.id]);
@@ -402,14 +421,19 @@ router.patch('/issues/:id', async (req, res) => {
 
 // Move an issue on the board: change status and/or position within a column.
 router.patch('/issues/:id/move', async (req, res) => {
-  const { status, position } = req.body || {};
+  const { position } = req.body || {};
   const db = getPool();
   const issue = await fetchIssue(db, req.params.id);
   if (!issue) return res.status(404).json({ error: 'Task not found' });
   if (!canEditIssue(req.user, issue)) return res.status(403).json({ error: NO_EDIT });
-  if (!(await stageExists(db, issue.project_id, String(status || '')))) return res.status(400).json({ error: BAD_STAGE });
-  const blocked = await testsBlockMove(db, issue, status);
-  if (blocked) return res.status(400).json({ error: blocked, code: 'TESTS_NOT_PASSED' });
+  // { status } = the column (stage) it is dropped on; { substatus } = a status chosen in the card dropdown.
+  const move = await resolveMove(db, issue, { status: req.body?.status === undefined ? undefined : String(req.body.status || ''), substatus: req.body?.substatus });
+  if (move.error) return res.status(400).json({ error: move.error, code: move.code });
+  const status = move.stage;
+  if (move.changed && !move.cancelled) {
+    const blocked = await testsBlockMove(db, issue, status);
+    if (blocked) return res.status(400).json({ error: blocked, code: 'TESTS_NOT_PASSED' });
+  }
 
   const conn = await db.getConnection();
   try {
@@ -424,7 +448,7 @@ router.patch('/issues/:id/move', async (req, res) => {
     const idx = Math.max(0, Math.min(Number.isInteger(position) ? position : ids.length, ids.length));
     ids.splice(idx, 0, issue.id);
 
-    await conn.query('UPDATE issues SET status = ? WHERE id = ?', [status, issue.id]);
+    if (move.changed) await conn.query('UPDATE issues SET status = ?, substatus = ?, substatus_before = ? WHERE id = ?', [status, move.substatus, move.before, issue.id]);
     for (let i = 0; i < ids.length; i++) {
       await conn.query('UPDATE issues SET position = ? WHERE id = ?', [i, ids[i]]);
     }
