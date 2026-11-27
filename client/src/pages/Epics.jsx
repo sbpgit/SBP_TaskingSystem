@@ -6,6 +6,7 @@ import { Avatar, EpicProgress, InfoTip, PriorityIcon, StatusPill } from '../comp
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import VersionBar from '../components/VersionBar.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 export default function Epics() {
   const { projectId } = useParams();
@@ -38,7 +39,7 @@ export default function Epics() {
 
   return (
     <div className="page">
-      <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
+      <div className="breadcrumbs muted small">{SHOW_CLIENTS && `${project?.team_name || 'No client'} / `}{project?.name}</div>
       <div className="page-header">
         <h1>
           Epics

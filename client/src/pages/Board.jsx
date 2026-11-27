@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { TYPES } from '../constants.js';
+import { TYPES, SHOW_CLIENTS } from '../constants.js';
 import { useProject, useUsers, useVersion } from '../hooks.js';
 import { Avatar, EpicChip, EpicProgress, PriorityIcon, TypeIcon } from '../components/Bits.jsx';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
@@ -136,7 +136,7 @@ export default function Board() {
 
   return (
     <div className="page board-page">
-      <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
+      <div className="breadcrumbs muted small">{SHOW_CLIENTS && `${project?.team_name || 'No client'} / `}{project?.name}</div>
       <div className="page-header">
         <h1>{project?.key} board</h1>
         {canCreate && (

@@ -5,6 +5,7 @@ import { useAuth } from '../AuthContext.jsx';
 import { formatDate } from '../hooks.js';
 import { Avatar, EmployeeStatus, RoleBadge } from '../components/Bits.jsx';
 import EmployeeForm from '../components/EmployeeForm.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 export default function EmployeeDetail() {
   const { employeeId } = useParams();
@@ -86,8 +87,9 @@ export default function EmployeeDetail() {
         <div className="panel grow">
           {!isSuperAdmin && (
             <p className="muted small">
-              Only Super Admins can edit employee records, roles and client assignments. Managers add people to their clients
-              from the client page.
+              {SHOW_CLIENTS
+                ? 'Only Super Admins can edit employee records, roles and client assignments. Managers add people to their clients from the client page.'
+                : 'Only Super Admins can edit employee records and roles.'}
             </p>
           )}
           <EmployeeForm key={formKey} initial={emp} teams={teams} readOnly={!isSuperAdmin} onSubmit={save} submitLabel="Save changes" />
@@ -97,6 +99,8 @@ export default function EmployeeDetail() {
           <div className="panel">
             <div className="details-title">Summary</div>
             <dl className="facts">
+              {SHOW_CLIENTS && (
+              <>
               <dt>{emp.team_ids.length > 1 ? 'Clients' : 'Client'}</dt>
               <dd>
                 {emp.role === 'super_admin'
@@ -112,6 +116,8 @@ export default function EmployeeDetail() {
                         ))
                       : emp.team_name}
               </dd>
+              </>
+              )}
               {emp.leads_projects && (
                 <>
                   <dt>Project lead of</dt>

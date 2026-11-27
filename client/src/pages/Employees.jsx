@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { ROLES, TEAM_ROLES } from '../constants.js';
+import { ROLES, TEAM_ROLES, SHOW_CLIENTS } from '../constants.js';
 import { Avatar, EmployeeStatus, Modal, RoleBadge } from '../components/Bits.jsx';
 import EmployeeForm from '../components/EmployeeForm.jsx';
 
@@ -42,7 +42,15 @@ export default function Employees() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>{isSuperAdmin ? 'Employees' : (user.teams || []).length === 1 ? `People in ${user.teams[0].name}` : 'People in my clients'}</h1>
+        <h1>
+          {isSuperAdmin
+            ? 'Employees'
+            : !SHOW_CLIENTS
+              ? 'People'
+              : (user.teams || []).length === 1
+                ? `People in ${user.teams[0].name}`
+                : 'People in my clients'}
+        </h1>
         {isSuperAdmin && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             Add employee
@@ -67,7 +75,7 @@ export default function Employees() {
 
       <div className="toolbar">
         <input className="search" placeholder="Search name, email, ID…" value={filters.search} onChange={set('search')} />
-        {isSuperAdmin && (
+        {isSuperAdmin && SHOW_CLIENTS && (
           <select value={filters.team_id} onChange={set('team_id')}>
             <option value="">All clients</option>
             <option value="none">No client</option>
@@ -111,7 +119,7 @@ export default function Employees() {
               <th>Name</th>
               <th>Designation</th>
               <th>Department</th>
-              <th>Client</th>
+              <th>{SHOW_CLIENTS ? 'Client' : 'Leads'}</th>
               <th>Role</th>
               <th>Status</th>
               <th>Open tasks</th>
@@ -133,8 +141,14 @@ export default function Employees() {
                 <td>{e.designation || <span className="muted">—</span>}</td>
                 <td>{e.department || <span className="muted">—</span>}</td>
                 <td>
-                  {e.role === 'super_admin' ? <span className="muted">All clients</span> : e.team_name || <span className="muted">—</span>}
-                  {e.leads_projects && <div className="muted small">Leads {e.leads_projects}</div>}
+                  {SHOW_CLIENTS ? (
+                    <>
+                      {e.role === 'super_admin' ? <span className="muted">All clients</span> : e.team_name || <span className="muted">—</span>}
+                      {e.leads_projects && <div className="muted small">Leads {e.leads_projects}</div>}
+                    </>
+                  ) : (
+                    e.leads_projects || <span className="muted">—</span>
+                  )}
                 </td>
                 <td>
                   <RoleBadge role={e.role} />

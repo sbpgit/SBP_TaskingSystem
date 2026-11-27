@@ -6,6 +6,7 @@ import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import { InfoTip, StatusPill } from '../components/Bits.jsx';
 import { plural, Progress, RunStatus, StepCard } from '../components/TestBits.jsx';
 import { CreateScriptModal, createScript, ScriptFiles, ScriptForm } from '../components/ScriptForm.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 // Project → Test Scripts: two tabs (Test Scripts, Test Sets) and a detail page per script / set.
 //   /projects/:id/tests/scripts[/:planId|new]   /projects/:id/tests/sets[/:setId|new]
@@ -24,7 +25,7 @@ function TestsHeader({ project, current }) {
   return (
     <>
       <div className="breadcrumbs muted small">
-        {project?.team_name || 'No client'} / {project?.name} / Test Scripts{current ? ` / ${current}` : ''}
+        {SHOW_CLIENTS && `${project?.team_name || 'No client'} / `}{project?.name} / Test Scripts{current ? ` / ${current}` : ''}
       </div>
       <TestTabs projectId={project?.id} />
     </>

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { PRIORITIES, TYPES } from '../constants.js';
+import { PRIORITIES, TYPES, SHOW_CLIENTS } from '../constants.js';
 import { formatDate } from '../hooks.js';
 import { PriorityIcon, TypeIcon } from '../components/Bits.jsx';
 import {
@@ -47,7 +47,7 @@ export default function ProjectReport() {
   return (
     <div className="page report-page">
       <div className="breadcrumbs muted small">
-        <Link to="/reports">Reports</Link> / {project.team_name || 'No client'} / {project.name}
+        <Link to="/reports">Reports</Link> / {SHOW_CLIENTS && `${project.team_name || 'No client'} / `}{project.name}
       </div>
       <div className="page-header">
         <div>

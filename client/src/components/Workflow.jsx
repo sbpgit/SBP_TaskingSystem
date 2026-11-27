@@ -78,6 +78,14 @@ const stagesOf = (workflow) => {
 };
 const sideOf = (workflow) => (workflow?.statuses || []).filter((s) => SIDE_STATUSES.includes(s.key));
 
+// The order of the status list in View workflow. Only the display order: stages and transitions are unchanged.
+// Statuses not listed here (e.g. Hold, Cancelled) follow in their usual order.
+const VIEW_ORDER = ['backlog', 'ready', 'research', 'selected_for_development', 'in_development', 'unit_testing', 'in_testing', 'done'];
+const inViewOrder = (statuses) => {
+  const rank = (s) => (VIEW_ORDER.includes(s.key) ? VIEW_ORDER.indexOf(s.key) : VIEW_ORDER.length);
+  return statuses.map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
+};
+
 // The stages with their statuses, and for each status the transitions out of it.
 function WorkflowMap({ workflow, stages, current }) {
   const groups = stagesOf(workflow);
@@ -110,7 +118,7 @@ function WorkflowMap({ workflow, stages, current }) {
         )}
       </div>
       <div className="wf-view">
-        {(workflow?.statuses || []).map((s) => {
+        {inViewOrder(workflow?.statuses || []).map((s) => {
           const side = SIDE_STATUSES.includes(s.key);
           const moves = movesFrom(workflow, s.key).filter((m) => side || !m.side);
           return (

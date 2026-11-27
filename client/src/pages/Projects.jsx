@@ -6,6 +6,7 @@ import { formatDate, useTeams, useUsers } from '../hooks.js';
 import { Avatar, Modal } from '../components/Bits.jsx';
 import { STANDARD_STAGES, STANDARD_WORKFLOW, WorkflowSummary } from '../components/Workflow.jsx';
 import { newVersionDraft, VersionFields } from '../components/VersionsSettings.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 function suggestKey(name) {
   const words = name.toUpperCase().replace(/[^A-Z0-9 ]/g, '').split(/\s+/).filter(Boolean);
@@ -15,7 +16,7 @@ function suggestKey(name) {
 }
 
 const WIZARD_STEPS = [
-  { title: 'Details', sub: 'Client, name, key and lead' },
+  { title: 'Details', sub: SHOW_CLIENTS ? 'Client, name, key and lead' : 'Name, key and lead' },
   { title: 'First version', sub: 'The first sprint and its dates' },
   { title: 'Workflow', sub: 'Stages and summary' },
 ];
@@ -44,6 +45,11 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
   const [step, setStep] = useState(0);
   const [reached, setReached] = useState(0); // furthest step opened, so the header can jump back and forth
   const [teamId, setTeamId] = useState(fixedTeamId ? String(fixedTeamId) : '');
+  // While clients are hidden the picker only shows when there is a real choice; a single client is picked automatically.
+  const showClientPicker = SHOW_CLIENTS || (!fixedTeamId && teams.length !== 1);
+  useEffect(() => {
+    if (!SHOW_CLIENTS && !teamId && teams.length === 1) setTeamId(String(teams[0].id));
+  }, [teams, teamId]);
   const [name, setName] = useState('');
   const [key, setKey] = useState('');
   const [keyTouched, setKeyTouched] = useState(false);
@@ -132,6 +138,7 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
 
         {step === 0 && (
           <>
+            {showClientPicker && (
             <label>
               Client *
               <select
@@ -150,6 +157,7 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
                 ))}
               </select>
             </label>
+            )}
             <label>
               Name *
               <input
@@ -221,7 +229,8 @@ export function CreateProjectModal({ teams, teamId: fixedTeamId, onClose, onCrea
               <dl>
                 <dt>Project</dt>
                 <dd>
-                  <b>{key}</b> {name} · {clientName || 'No client'}
+                  <b>{key}</b> {name}
+                  {SHOW_CLIENTS && ` · ${clientName || 'No client'}`}
                 </dd>
                 <dt>Lead</dt>
                 <dd>{leadName || 'No lead'}</dd>
@@ -318,9 +327,10 @@ export default function Projects() {
   );
 
   // Group by client (Super Admins see every client; others see the clients they belong to).
+  // While clients are hidden everything is one flat list.
   const groups = [];
   for (const p of filtered) {
-    const key = p.team_id || 0;
+    const key = SHOW_CLIENTS ? p.team_id || 0 : 'all';
     let g = groups.find((x) => x.key === key);
     if (!g) groups.push((g = { key, teamId: p.team_id, name: p.team_name || 'No client', projects: [] }));
     g.projects.push(p);
@@ -329,7 +339,7 @@ export default function Projects() {
   return (
     <div className="page">
       <div className="page-header">
-        <h1>{isSuperAdmin ? 'All projects' : myTeams.length === 1 ? `${myTeams[0].name} projects` : 'My projects'}</h1>
+        <h1>{isSuperAdmin ? 'All projects' : SHOW_CLIENTS && myTeams.length === 1 ? `${myTeams[0].name} projects` : 'My projects'}</h1>
         {canCreate && (
           <button className="btn btn-primary" onClick={() => setCreating(true)}>
             Create project
@@ -337,7 +347,11 @@ export default function Projects() {
         )}
       </div>
       {!isSuperAdmin && myTeams.length === 0 && (
-        <div className="alert alert-info">You are not assigned to a client yet. Ask a Super Admin or your Manager to add you to one.</div>
+        <div className="alert alert-info">
+          {SHOW_CLIENTS
+            ? 'You are not assigned to a client yet. Ask a Super Admin or your Manager to add you to one.'
+            : 'You do not have access to any projects yet. Ask a Super Admin or your Manager to add you.'}
+        </div>
       )}
       <div className="toolbar">
         <input className="search" placeholder="Search projects" value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -363,6 +377,7 @@ export default function Projects() {
       ) : (
         groups.map((g) => (
           <section className="team-section" key={g.key}>
+            {SHOW_CLIENTS && (
             <div className="team-section-head">
               <span className="project-badge sm">{g.name.slice(0, 2).toUpperCase()}</span>
               <div>
@@ -382,6 +397,7 @@ export default function Projects() {
                 {!g.teamId && ' · only Super Admins can see these until a client is set in Project settings'}
               </span>
             </div>
+            )}
             <ProjectTable projects={g.projects} />
           </section>
         ))

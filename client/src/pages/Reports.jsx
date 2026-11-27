@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
 import { Avatar, InfoTip, RoleBadge } from '../components/Bits.jsx';
 import { percent } from '../components/ReportBits.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 // Reports home: the projects and people the user may see reports for.
 export default function Reports() {
@@ -51,7 +52,7 @@ export default function Reports() {
           <thead>
             <tr>
               <th>Project</th>
-              <th>Client</th>
+              {SHOW_CLIENTS && <th>Client</th>}
               <th className="num">Tasks</th>
               <th className="num">Open</th>
               <th className="num">Done</th>
@@ -66,7 +67,7 @@ export default function Reports() {
                     <b>{p.key}</b> {p.name}
                   </Link>
                 </td>
-                <td>{p.team_name || <span className="muted">No client</span>}</td>
+                {SHOW_CLIENTS && <td>{p.team_name || <span className="muted">No client</span>}</td>}
                 <td className="num">{p.total}</td>
                 <td className="num">{p.total - p.done}</td>
                 <td className="num">{p.done}</td>
@@ -85,7 +86,7 @@ export default function Reports() {
               <tr>
                 <th>Name</th>
                 <th>Role</th>
-                <th>Clients</th>
+                {SHOW_CLIENTS && <th>Clients</th>}
               </tr>
             </thead>
             <tbody>
@@ -103,7 +104,7 @@ export default function Reports() {
                   <td>
                     <RoleBadge role={p.role} />
                   </td>
-                  <td className="small">{p.team_names || <span className="muted">—</span>}</td>
+                  {SHOW_CLIENTS && <td className="small">{p.team_names || <span className="muted">—</span>}</td>}
                 </tr>
               ))}
             </tbody>

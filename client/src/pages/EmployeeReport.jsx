@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../AuthContext.jsx';
-import { PRIORITIES, TYPES } from '../constants.js';
+import { PRIORITIES, SHOW_CLIENTS, TYPES } from '../constants.js';
 import { formatDate, localDate } from '../hooks.js';
 import { Avatar, PriorityIcon, RoleBadge, TypeIcon } from '../components/Bits.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
@@ -10,8 +10,8 @@ import { CATEGORY_ORDER, CategoryCells, CategoryHeads, Overdue, Panel, StatTile,
 
 const SCOPE_NOTE = {
   all: 'All projects.',
-  own: 'All projects of your clients.',
-  clients: 'Projects of your clients.',
+  own: SHOW_CLIENTS ? 'All projects of your clients.' : 'All your projects.',
+  clients: SHOW_CLIENTS ? 'Projects of your clients.' : 'Your projects.',
   led: 'Only the projects you lead.',
   none: 'No projects to report on yet.',
 };

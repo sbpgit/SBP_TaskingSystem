@@ -5,6 +5,7 @@ import { useAuth } from '../AuthContext.jsx';
 import { useProject, useTeams, useUsers } from '../hooks.js';
 import { InfoTip } from '../components/Bits.jsx';
 import { WorkflowSummary } from '../components/Workflow.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 // Stages and workflow: the same for every project, shown read-only.
 function WorkflowSection({ project }) {
@@ -96,7 +97,7 @@ export default function ProjectSettings() {
   return (
     <div className="page narrow">
       <div className="breadcrumbs muted small">
-        {project.team_name || 'No client'} / {project.name}
+        {SHOW_CLIENTS && `${project.team_name || 'No client'} / `}{project.name}
       </div>
       <h1>Project settings</h1>
       {!canEdit ? (
@@ -123,6 +124,7 @@ export default function ProjectSettings() {
             Key
             <input value={project.key} disabled />
           </label>
+          {(SHOW_CLIENTS || (isSuperAdmin && (teams.length > 1 || !form.team_id))) && (
           <label>
             Client
             <select
@@ -141,6 +143,7 @@ export default function ProjectSettings() {
               <span className="muted small hint">Only people in this client can see the project. Moving it to another client clears the lead.</span>
             )}
           </label>
+          )}
           <label>
             Description
             <textarea rows={4} value={form.description} onChange={set('description')} />

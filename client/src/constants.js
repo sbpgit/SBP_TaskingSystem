@@ -25,3 +25,8 @@ export const roleLabel = (v) => ROLES.find((r) => r.value === v)?.label || v;
 
 export const typeOf = (v) => TYPES.find((t) => t.value === v) || TYPES[0];
 export const priorityOf = (v) => PRIORITIES.find((p) => p.value === v) || PRIORITIES[2];
+
+// Clients are hidden from the UI for now: no Clients tab, no client names in breadcrumbs, tables or menus.
+// Client pickers in forms only appear when there is more than one client to choose from.
+// Set to true to show everything client-related again.
+export const SHOW_CLIENTS = false;

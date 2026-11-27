@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { PRIORITIES, TYPES } from '../constants.js';
+import { PRIORITIES, TYPES, SHOW_CLIENTS } from '../constants.js';
 import { useEpics, useProject, useUsers, useVersion } from '../hooks.js';
 import CreateIssueModal from '../components/CreateIssueModal.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
@@ -45,7 +45,7 @@ export default function Backlog() {
 
   return (
     <div className="page">
-      <div className="breadcrumbs muted small">{project?.team_name || 'No client'} / {project?.name}</div>
+      <div className="breadcrumbs muted small">{SHOW_CLIENTS && `${project?.team_name || 'No client'} / `}{project?.name}</div>
       <div className="page-header">
         <h1>Backlog</h1>
         {project?.can_create_issues && (
