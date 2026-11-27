@@ -7,6 +7,7 @@ import { Avatar, InfoTip, StatusPill, TypeIcon } from '../components/Bits.jsx';
 import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import { VersionStatus, versionTiming } from '../components/VersionBar.jsx';
 import { DeleteVersionModal, newVersionDraft, VersionModal } from '../components/VersionsSettings.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -27,7 +28,7 @@ export default function Versions() {
 function Crumbs({ project, version }) {
   return (
     <div className="breadcrumbs muted small">
-      {project.team_name || 'No client'} / {project.name} /{' '}
+      {SHOW_CLIENTS && `${project.team_name || 'No client'} / `}{project.name} /{' '}
       {version ? (
         <>
           <Link to={`/projects/${project.id}/versions`}>Versions</Link> / {version.name}
@@ -119,7 +120,8 @@ function VersionList({ project, setProject }) {
 }
 
 // Side panel: pick a version, tick its unfinished tasks, pick the version to move them to.
-// Open epics take all their tasks along; open tasks inside a finished epic stay with it.
+// Open epics take all their tasks along. Single tasks (also ones inside an epic) can move on their own and join an
+// epic of the target version: none, an existing one, or a new one.
 function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) {
   const versions = project.versions;
   const [from, setFrom] = useState(String(fromId));
@@ -137,6 +139,18 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const allBox = useRef(null);
+  const [targetEpics, setTargetEpics] = useState([]);
+  const [epicChoice, setEpicChoice] = useState(''); // '' = no epic, 'new' = create one, or an epic id
+  const [newEpicTitle, setNewEpicTitle] = useState('');
+
+  useEffect(() => {
+    setEpicChoice('');
+    setTargetEpics([]);
+    if (!target) return;
+    api(`/projects/${project.id}/issues?type=epic&version=${target}`)
+      .then(setTargetEpics)
+      .catch(() => setTargetEpics([]));
+  }, [project.id, target]);
 
   useEffect(() => {
     setTasks(null);
@@ -157,9 +171,16 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
   const loose = tasks ? tasks.loose.filter(hit) : [];
   const shown = [...epics, ...loose];
   const movable = tasks ? [...tasks.epics, ...tasks.loose] : [];
-  const moveCount = tasks
-    ? tasks.loose.filter((i) => picked.has(i.id)).length + tasks.epics.filter((e) => picked.has(e.id)).reduce((n, e) => n + 1 + e.kids.length, 0)
-    : 0;
+  // Single tasks: loose ones, and tasks inside an epic (open or finished) whose epic is not moving too.
+  const singles = tasks
+    ? [
+        ...tasks.loose.filter((i) => picked.has(i.id)),
+        ...tasks.epics.filter((e) => !picked.has(e.id)).flatMap((e) => e.kids.filter((k) => picked.has(k.id))),
+        ...tasks.stuck.filter((i) => picked.has(i.id)),
+      ]
+    : [];
+  const pickedEpics = tasks ? tasks.epics.filter((e) => picked.has(e.id)) : [];
+  const moveCount = singles.length + pickedEpics.reduce((n, e) => n + 1 + e.kids.length, 0);
   const allShownPicked = shown.length > 0 && shown.every((i) => picked.has(i.id));
   useEffect(() => {
     if (allBox.current) allBox.current.indeterminate = shown.some((i) => picked.has(i.id)) && !allShownPicked;
@@ -180,11 +201,28 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
 
   const move = async () => {
     setError('');
+    if (singles.length && epicChoice === 'new' && !newEpicTitle.trim()) return setError('Enter a name for the new epic');
     setSaving(true);
     try {
+      let epicId = epicChoice && epicChoice !== 'new' ? Number(epicChoice) : null;
+      if (singles.length && epicChoice === 'new') {
+        const epic = await api(`/projects/${project.id}/issues`, {
+          method: 'POST',
+          body: { title: newEpicTitle.trim(), type: 'epic', version_id: Number(target) },
+        });
+        epicId = epic.id;
+        setTargetEpics((list) => [...list, epic]);
+        setEpicChoice(String(epic.id)); // a retry after an error reuses it
+      }
+      const loose = new Set(tasks.loose.map((i) => i.id));
       const r = await api(`/projects/${project.id}/versions/${from}/move-unfinished`, {
         method: 'POST',
-        body: { to_version_id: Number(target), issue_ids: [...picked] },
+        body: {
+          to_version_id: Number(target),
+          issue_ids: [...pickedEpics.map((e) => e.id), ...singles.filter((i) => loose.has(i.id)).map((i) => i.id)],
+          task_ids: singles.filter((i) => !loose.has(i.id)).map((i) => i.id),
+          epic_id: singles.length ? epicId : null,
+        },
       });
       const fromName = versions.find((v) => String(v.id) === from)?.name;
       const toName = versions.find((v) => String(v.id) === target)?.name;
@@ -194,6 +232,17 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
       setSaving(false);
     }
   };
+
+  // A task inside an epic: ticked on its own it leaves the epic; when the epic moves it goes along.
+  const kidRow = (k, e) =>
+    picked.has(e.id) ? (
+      <div key={k.id}>{item(k, { kid: true, epic: e })}</div>
+    ) : (
+      <label key={k.id} className="mv-check mv-kid-check">
+        <input type="checkbox" checked={picked.has(k.id)} onChange={() => toggle(k.id)} disabled={k.status_category === 'done'} />
+        {item(k, { kid: true, epic: e })}
+      </label>
+    );
 
   const item = (i, { kid, epic } = {}) => (
     <div className={`mv-item ${kid ? 'mv-kid' : ''} ${kid && !picked.has(epic.id) ? 'mv-dim' : ''}`}>
@@ -285,10 +334,12 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
                   </label>
                   {e.kids.length > 0 && (
                     <div className="mv-kids">
-                      <div className="muted small mv-kids-note">{plural(e.kids.length, 'task')} in this epic move with it</div>
-                      {e.kids.map((k) => (
-                        <div key={k.id}>{item(k, { kid: true, epic: e })}</div>
-                      ))}
+                      <div className="muted small mv-kids-note">
+                        {picked.has(e.id)
+                          ? `${plural(e.kids.length, 'task')} in this epic move with it`
+                          : 'Tick the epic to move it with all its tasks, or tick single tasks to move only them'}
+                      </div>
+                      {e.kids.map((k) => kidRow(k, e))}
                     </div>
                   )}
                 </div>
@@ -303,11 +354,13 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
               ))}
               {tasks.stuck.length > 0 && (
                 <div className="mv-stuck">
-                  <div className="muted small">
-                    In a completed epic — these stay with their epic and cannot be moved on their own:
-                  </div>
+                  <div className="muted small">In a completed epic — tick a task to move it on its own (it leaves that epic):</div>
                   {tasks.stuck.filter(hit).map((i) => (
-                    <div key={i.id}>{item(i)}</div>
+                    <label key={i.id} className="mv-check mv-kid-check">
+                      <input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i.id)} />
+                      {item(i)}
+                      {i.epic_key && <span className="muted small">{i.epic_key}</span>}
+                    </label>
                   ))}
                 </div>
               )}
@@ -315,11 +368,39 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
           )}
         </div>
 
+        {singles.length > 0 && target && (
+          <div className="drawer-epic">
+            <label>
+              <span className="muted small">
+                Epic in {targetVersion?.name} for the {plural(singles.length, 'single task')}
+              </span>
+              <select value={epicChoice} onChange={(e) => setEpicChoice(e.target.value)}>
+                <option value="">No epic</option>
+                {targetEpics.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.key} · {ep.title}
+                  </option>
+                ))}
+                <option value="new">+ New epic…</option>
+              </select>
+              {epicChoice && (
+                <span className="muted small">The tasks take the epic's end date (or {targetVersion?.name}'s end date if the epic has none).</span>
+              )}
+            </label>
+            {epicChoice === 'new' && (
+              <label>
+                <span className="muted small">New epic name</span>
+                <input value={newEpicTitle} onChange={(e) => setNewEpicTitle(e.target.value)} placeholder="e.g. Account security, part 2" autoFocus />
+              </label>
+            )}
+          </div>
+        )}
+
         <div className="drawer-foot">
           <span className="small">
             {picked.size ? (
               <>
-                <b>{picked.size}</b> selected · <b>{plural(moveCount, 'task')}</b> will move
+                <b>{pickedEpics.length + singles.length}</b> selected · <b>{plural(moveCount, 'task')}</b> will move
               </>
             ) : (
               <span className="muted">Tick the tasks to move</span>
@@ -329,7 +410,7 @@ function MoveTasksPanel({ project, fromId, lockFrom = false, onClose, onDone }) 
           <button type="button" className="btn btn-subtle" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" disabled={!picked.size || !target || saving} onClick={move}>
+          <button type="button" className="btn btn-primary" disabled={!moveCount || !target || saving} onClick={move}>
             {saving ? 'Moving…' : moveCount ? `Move ${plural(moveCount, 'task')}` : 'Move tasks'}
           </button>
         </div>

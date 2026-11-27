@@ -9,6 +9,78 @@ import TestRuns from './TestRuns.jsx';
 import { StatusMenu } from './Workflow.jsx';
 import Attachments from './Attachments.jsx';
 
+// Creates a new epic (in this task's version or, for Super Admins and Managers, the active and upcoming ones) and
+// moves the task into it.
+function NewEpicModal({ issue, versionId: initialVersionId, onClose, onDone }) {
+  const versions = epicTargetVersions(issue);
+  const [title, setTitle] = useState('');
+  const [versionId, setVersionId] = useState(String(initialVersionId || issue.version_id || versions[0]?.id || ''));
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const target = versions.find((v) => String(v.id) === versionId);
+  const moves = target && target.id !== issue.version_id;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!title.trim()) return setError('Enter a name for the epic');
+    setError('');
+    setSaving(true);
+    try {
+      const epic = await api(`/projects/${issue.project_id}/issues`, {
+        method: 'POST',
+        body: { title: title.trim(), type: 'epic', version_id: versionId ? Number(versionId) : null },
+      });
+      const updated = await api(`/issues/${issue.id}`, { method: 'PATCH', body: { epic_id: epic.id } });
+      onDone(updated);
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal title={`Move ${issue.key} to a new epic`} onClose={onClose}>
+      <form className="form" onSubmit={submit}>
+        {error && <div className="alert">{error}</div>}
+        <label>
+          Epic name *
+          <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus required />
+        </label>
+        <label>
+          Version
+          <select value={versionId} onChange={(e) => setVersionId(e.target.value)}>
+            {versions.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+                {v.id === issue.version_id ? ' (this version)' : ` (${VERSION_STATUS[v.status] || v.status})`}
+              </option>
+            ))}
+          </select>
+          {moves && <span className="muted small hint">{issue.key} moves to {target.name} with its new epic.</span>}
+        </label>
+        <div className="form-actions">
+          <button type="button" className="btn btn-subtle" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={saving}>
+            {saving ? 'Saving…' : 'Create epic and move task'}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+const VERSION_STATUS = { active: 'Active', upcoming: 'Upcoming', completed: 'Completed' };
+
+// Versions a task can move to through the Epic picker: its own version, plus (for Super Admins and Managers) every
+// active and upcoming version. Completed versions are not offered.
+function epicTargetVersions(issue) {
+  return (issue.versions || []).filter(
+    (v) => v.id === issue.version_id || (issue.can_move_version && v.status !== 'completed')
+  );
+}
+
 export default function IssueDetailModal({ issueId, onClose, onChanged, onDeleted }) {
   const { user } = useAuth();
   // The modal can navigate between an epic and its child issues; `history` powers the Back button.
@@ -22,8 +94,9 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
   const [comment, setComment] = useState('');
   const [linkCandidates, setLinkCandidates] = useState(null);
   const [creatingChild, setCreatingChild] = useState(false);
+  const [creatingEpic, setCreatingEpic] = useState(null); // the version of the new epic, or null
   const [epicsVersion, setEpicsVersion] = useState(0);
-  const epics = useEpics(issue?.project_id, epicsVersion, issue?.version_id); // epics of the same version
+  const epics = useEpics(issue?.project_id, epicsVersion); // every epic of the project: a task can join one in another version
   const users = useUsers(issue?.project_team_id); // assignees come from the project's client
 
   const reload = useCallback(() => {
@@ -123,8 +196,14 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
 
   const showLinkPicker = async () => {
     try {
-      const all = await api(`/projects/${issue.project_id}/issues?version=${issue.version_id}`); // same version only
-      setLinkCandidates(all.filter((i) => i.type !== 'epic' && i.epic_id !== issue.id));
+      // Super Admins and Managers can pull in tasks from other versions (they move to this epic's version).
+      const query = issue.can_move_version ? '' : `?version=${issue.version_id}`;
+      const all = await api(`/projects/${issue.project_id}/issues${query}`);
+      setLinkCandidates(
+        all
+          .filter((i) => i.type !== 'epic' && i.epic_id !== issue.id)
+          .sort((a, b) => (a.version_id === issue.version_id ? 0 : 1) - (b.version_id === issue.version_id ? 0 : 1))
+      );
     } catch (e) {
       setError(e.message);
     }
@@ -136,6 +215,51 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
     if (isEpic && issue.child_count && !window.confirm(`Move ${issue.key} and its ${issue.child_count} task(s) to ${target?.name}?`)) return;
     if (await update({ version_id: versionId })) reload();
   };
+
+  // A task can join an epic in any version; it then moves to that epic's version.
+  const moveToEpic = async (epicId) => {
+    const epic = epics.find((ep) => ep.id === epicId);
+    if (
+      epic &&
+      epic.version_id !== issue.version_id &&
+      !window.confirm(
+        `${epic.key} is in ${epic.version_name || 'another version'}. Move ${issue.key} to that version too?` +
+          `
+
+Its due date becomes ${formatDate(epicDue(epic)) || 'empty'} (the epic's end date).`
+      )
+    )
+      return;
+    await update({ epic_id: epicId });
+  };
+
+  // The due date a task gets when it moves into this epic from another version (same rule as the server).
+  const epicDue = (epic) => {
+    const v = issue?.versions?.find((x) => x.id === epic.version_id);
+    const inside = epic.due_date && (!v || (epic.due_date >= v.start_date && epic.due_date <= v.end_date));
+    return inside ? epic.due_date : v?.end_date || null;
+  };
+
+  // Adds an existing task to this epic; a task from another version moves to this epic's version.
+  const addToThisEpic = (childId) => {
+    const c = linkCandidates?.find((x) => x.id === childId);
+    if (c && c.version_id !== issue.version_id && !window.confirm(`Move ${c.key} from ${c.version_name || 'its version'} to ${issue.version_name}?`)) return;
+    setChildEpic(childId, issue.id);
+  };
+
+  // The Epic picker: this task's version first, then every active and upcoming version (also ones without epics yet,
+  // so a new epic can be created there). Completed versions are left out.
+  const epicGroups = (() => {
+    if (!issue) return [];
+    const targets = epicTargetVersions(issue);
+    const own = targets.find((v) => v.id === issue.version_id);
+    return [...(own ? [own] : []), ...targets.filter((v) => v.id !== issue.version_id)].map((v) => ({
+      id: v.id,
+      label: v.id === issue.version_id ? `${v.name} (this version)` : `${v.name} · ${VERSION_STATUS[v.status] || v.status}`,
+      name: v.name,
+      epics: epics.filter((ep) => ep.version_id === v.id),
+    }));
+  })();
 
   const taskVersion = issue?.versions?.find((v) => v.id === issue.version_id); // the due date must fall inside it
   const canEdit = !!issue?.can_edit;
@@ -269,13 +393,14 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
                     <select
                       autoFocus
                       defaultValue=""
-                      onChange={(e) => e.target.value && setChildEpic(Number(e.target.value), issue.id)}
+                      onChange={(e) => e.target.value && addToThisEpic(Number(e.target.value))}
                     >
                       <option value="">Select a task to add to this epic…</option>
                       {linkCandidates.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.key} · {c.title}
                           {c.epic_key ? ` (currently in ${c.epic_key})` : ''}
+                          {c.version_id !== issue.version_id ? ` · ${c.version_name || 'no version'}` : ''}
                         </option>
                       ))}
                     </select>
@@ -428,15 +553,32 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
                   <select
                     value={issue.epic_id || ''}
                     disabled={!canEdit}
-                    onChange={(e) => update({ epic_id: e.target.value ? Number(e.target.value) : null })}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v.startsWith('new:')) return setCreatingEpic(Number(v.slice(4)));
+                      moveToEpic(v ? Number(v) : null);
+                    }}
                   >
                     <option value="">None</option>
-                    {epics.map((ep) => (
-                      <option key={ep.id} value={ep.id}>
-                        {ep.key} · {ep.title}
-                      </option>
+                    {epicGroups.map((g) => (
+                      <optgroup key={g.id} label={g.label}>
+                        {g.epics.map((ep) => (
+                          <option key={ep.id} value={ep.id}>
+                            {ep.key} · {ep.title}
+                          </option>
+                        ))}
+                        {issue.can_change_structure && <option value={`new:${g.id}`}>+ New epic in {g.name}…</option>}
+                        {!g.epics.length && !issue.can_change_structure && (
+                          <option disabled value="">
+                            No epics yet
+                          </option>
+                        )}
+                      </optgroup>
                     ))}
                   </select>
+                  {canEdit && issue.can_move_version && (
+                    <span className="muted small hint">Choosing an epic in another version moves the task to that version.</span>
+                  )}
                 </label>
               )}
               <label>
@@ -487,6 +629,19 @@ export default function IssueDetailModal({ issueId, onClose, onChanged, onDelete
         </div>
       )}
 
+      {creatingEpic && issue && (
+        <NewEpicModal
+          issue={issue}
+          versionId={creatingEpic}
+          onClose={() => setCreatingEpic(null)}
+          onDone={(updated) => {
+            setCreatingEpic(null);
+            setIssue((prev) => ({ ...prev, ...updated }));
+            setEpicsVersion((v) => v + 1);
+            onChanged?.(updated);
+          }}
+        />
+      )}
       {creatingChild && issue && (
         <CreateIssueModal
           projectId={issue.project_id}

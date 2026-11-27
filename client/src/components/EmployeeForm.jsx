@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ROLES } from '../constants.js';
+import { ROLES, SHOW_CLIENTS } from '../constants.js';
 
 const BLANK = {
   name: '',
@@ -27,6 +27,8 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const isSuper = form.role === 'super_admin';
+  // While clients are hidden, the client checkboxes only show when there is more than one client.
+  const showClients = SHOW_CLIENTS || teams.length > 1;
   const setRole = (e) => setForm({ ...form, role: e.target.value });
   const toggleTeam = (id) =>
     setForm({ ...form, team_ids: form.team_ids.includes(id) ? form.team_ids.filter((t) => t !== id) : [...form.team_ids, id] });
@@ -36,7 +38,9 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
     setSaving(true);
     setError('');
     const { password, ...rest } = form;
-    const payload = { ...rest, team_ids: isSuper ? [] : form.team_ids.map(Number), joined_on: form.joined_on || null };
+    // With a single hidden client, everyone who is not a Super Admin belongs to it.
+    const teamIds = !showClients && teams.length === 1 ? [teams[0].id] : form.team_ids.map(Number);
+    const payload = { ...rest, team_ids: isSuper ? [] : teamIds, joined_on: form.joined_on || null };
     if (isCreate) payload.password = password;
     try {
       await onSubmit(payload);
@@ -107,7 +111,7 @@ export default function EmployeeForm({ initial, teams, isCreate, readOnly, onSub
             </label>
           ))}
         </div>
-        {!isSuper ? (
+        {!showClients ? null : !isSuper ? (
           <fieldset className="plain-fieldset">
             <legend className="field-label">Clients</legend>
             <div className="check-grid">

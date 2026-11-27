@@ -6,11 +6,12 @@ import IssueDetailModal from '../components/IssueDetailModal.jsx';
 import { StatusPill } from '../components/Bits.jsx';
 import { plural, Progress, RunStatus } from '../components/TestBits.jsx';
 import { restartRun, RunBody, useRun } from '../components/RunView.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 function Crumbs({ project, issue, onOpenTask, extra }) {
   return (
     <div className="breadcrumbs muted small">
-      {project?.team_name || 'No client'} / {project?.name} / <Link to={`/projects/${project?.id}/tests/scripts`}>Tests</Link> /{' '}
+      {SHOW_CLIENTS && `${project?.team_name || 'No client'} / `}{project?.name} / <Link to={`/projects/${project?.id}/tests/scripts`}>Tests</Link> /{' '}
       {issue && (
         <button type="button" className="link-btn small" onClick={onOpenTask} title="Open the task">
           {issue.key} {issue.title}

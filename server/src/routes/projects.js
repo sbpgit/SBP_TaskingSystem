@@ -1,7 +1,7 @@
 const express = require('express');
 const { getPool, fixProjectLeads, isTeamMember, MEMBER_PROJECT_SQL, seesProject } = require('../db');
 const { STANDARD_STAGES, isDone, getStages, insertStages, workflowFor } = require('../stages');
-const { getVersions, currentVersion, validateVersion, defaultVersion, insertVersion } = require('../versions');
+const { getVersions, currentVersion, validateVersion, defaultVersion, insertVersion, epicDueDate } = require('../versions');
 const {
   isSuperAdmin,
   canViewTeam,
@@ -293,9 +293,10 @@ router.post('/:id/versions/:versionId/move-unfinished', async (req, res) => {
   if (!to || to.id === from.id) return res.status(400).json({ error: 'Choose another version to move the unfinished tasks to' });
   const db = getPool();
   // Optional `issue_ids`: move only these (each must be an unfinished epic, or an unfinished task not in an epic,
-  // of this version). Without it, everything unfinished moves.
-  const picked = Array.isArray(req.body?.issue_ids) ? [...new Set(req.body.issue_ids.map(Number).filter(Boolean))] : null;
-  if (picked && !picked.length) return res.status(400).json({ error: 'Select at least one task to move' });
+  // of this version). Without it (and without `task_ids`), everything unfinished moves.
+  const picked = Array.isArray(req.body?.issue_ids)
+    ? [...new Set(req.body.issue_ids.map(Number).filter(Boolean))]
+    : Array.isArray(req.body?.task_ids) ? [] : null;
   const [movable] = await db.query(
     `SELECT i.id, i.type FROM issues i
      WHERE i.version_id = ? AND NOT ${isDone('i')} AND (i.type = 'epic' OR i.epic_id IS NULL)`,
@@ -309,6 +310,35 @@ router.post('/:id/versions/:versionId/move-unfinished', async (req, res) => {
   const epicIds = chosen.filter((i) => i.type === 'epic').map((i) => i.id);
   const looseIds = chosen.filter((i) => i.type !== 'epic').map((i) => i.id);
 
+  // Optional `task_ids`: single unfinished tasks inside an epic of this version. They leave their epic and move
+  // on their own (a task whose epic is moved as well simply goes along with it).
+  const taskIds = Array.isArray(req.body?.task_ids) ? [...new Set(req.body.task_ids.map(Number).filter(Boolean))] : [];
+  let kidIds = [];
+  if (taskIds.length) {
+    const [kids] = await db.query(
+      `SELECT i.id, i.epic_id FROM issues i
+       WHERE i.id IN (?) AND i.version_id = ? AND i.type <> 'epic' AND i.epic_id IS NOT NULL AND NOT ${isDone('i')}`,
+      [taskIds, from.id]
+    );
+    if (kids.length !== taskIds.length) {
+      return res.status(400).json({ error: 'Some selected tasks cannot be moved: they are finished, not in an epic, or not in this version' });
+    }
+    kidIds = kids.filter((k) => !epicIds.includes(Number(k.epic_id))).map((k) => k.id);
+  }
+  if (picked && !chosen.length && !kidIds.length) return res.status(400).json({ error: 'Select at least one task to move' });
+
+  // Optional `epic_id`: the epic (in the target version) that the single tasks join; without it they are in no epic.
+  let targetEpic = null;
+  let dueForEpic = null;
+  if (req.body?.epic_id) {
+    const [[epic]] = await db.query('SELECT id, type, project_id, version_id FROM issues WHERE id = ?', [req.body.epic_id]);
+    if (!epic || epic.type !== 'epic' || Number(epic.project_id) !== Number(project.id)) return res.status(400).json({ error: 'Epic not found in this project' });
+    if (Number(epic.version_id) !== Number(to.id)) return res.status(400).json({ error: 'The epic must be in the version the tasks move to' });
+    targetEpic = epic.id;
+    dueForEpic = await epicDueDate(db, epic.id);
+  }
+  const singleIds = [...looseIds, ...kidIds];
+
   const conn = await db.getConnection();
   let moved = 0;
   try {
@@ -318,8 +348,11 @@ router.post('/:id/versions/:versionId/move-unfinished', async (req, res) => {
       const [r] = await conn.query('UPDATE issues SET version_id = ? WHERE id IN (?) OR epic_id IN (?)', [to.id, epicIds, epicIds]);
       moved += r.affectedRows;
     }
-    if (looseIds.length) {
-      const [r] = await conn.query('UPDATE issues SET version_id = ? WHERE id IN (?)', [to.id, looseIds]);
+    if (singleIds.length) {
+      // Tasks joining an epic take its end date (or the version's); the others keep their due date.
+      const [r] = targetEpic
+        ? await conn.query('UPDATE issues SET version_id = ?, epic_id = ?, due_date = ? WHERE id IN (?)', [to.id, targetEpic, dueForEpic, singleIds])
+        : await conn.query('UPDATE issues SET version_id = ?, epic_id = NULL WHERE id IN (?)', [to.id, singleIds]);
       moved += r.affectedRows;
     }
     await conn.commit();

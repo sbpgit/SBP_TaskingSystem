@@ -248,6 +248,85 @@ async function apiTests() {
   expect('the task detail carries the same workflow', (await call(bob.token, 'GET', `/issues/${t0.id}`)).data.workflow.transitions.length, 36);
 }
 
+// A task can be moved into an epic of another version; it then moves to that epic's version.
+async function epicMoveTests() {
+  console.log('\n— Epics across versions —');
+  const [neha, bob] = await Promise.all(['neha', 'bob'].map(login));
+  const P0 = (await call(neha.token, 'GET', '/projects')).data.find((p) => p.key === 'VCPWEB');
+  const P = (await call(neha.token, 'GET', `/projects/${P0.id}`)).data;
+  const [v1, v2] = P.versions;
+  const epic = async (versionId) => {
+    const e = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Epic', type: 'epic', version_id: versionId })).data;
+    expect('epic created in its version', e.version_id, versionId, true);
+    return e;
+  };
+  const [e1, e2] = [await epic(v1.id), await epic(v2.id)];
+  const t = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Mover', epic_id: e1.id, assignee_id: bob.user.id })).data;
+  expect('task starts in its epic and version', [t.epic_id, t.version_id], [e1.id, v1.id]);
+
+  let r = await call(bob.token, 'PATCH', `/issues/${t.id}`, { epic_id: e2.id });
+  expect('a Team Member cannot move a task to an epic in another version', r.status, 403);
+  r = await call(neha.token, 'PATCH', `/issues/${t.id}`, { epic_id: e2.id });
+  expect('a Manager moves the task to an epic in another version; it takes that version', [r.status, r.data.epic_id, r.data.version_id], [200, e2.id, v2.id]);
+  r = await call(neha.token, 'PATCH', `/issues/${t.id}`, { epic_id: e1.id, version_id: v2.id });
+  expect('asking for a version other than the epic’s is refused', r.status, 400);
+  r = await call(neha.token, 'PATCH', `/issues/${t.id}`, { epic_id: e1.id, version_id: v1.id });
+  expect('… and the epic’s own version is accepted', [r.status, r.data.epic_id, r.data.version_id], [200, e1.id, v1.id]);
+  r = await call(neha.token, 'PATCH', `/issues/${t.id}`, { version_id: v2.id });
+  expect('a task inside an epic still cannot change version on its own', r.status, 400);
+  const e1b = await epic(v1.id);
+  r = await call(bob.token, 'PATCH', `/issues/${t.id}`, { epic_id: e1b.id });
+  expect('anyone who can edit the task moves it to another epic of the same version', [r.status, r.data.epic_id, r.data.version_id], [200, e1b.id, v1.id]);
+
+  // The task window's "+ New epic…": create an epic in a later version, then move the task into it.
+  const v3 = P.versions[2];
+  const t2 = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'From Version 2', epic_id: e2.id })).data;
+  const fresh = await epic(v3.id);
+  r = await call(neha.token, 'PATCH', `/issues/${t2.id}`, { epic_id: fresh.id });
+  expect('a task in a Version 2 epic moves to a new epic in Version 3', [r.status, r.data.epic_id, r.data.version_id], [200, fresh.id, v3.id]);
+  r = await call(neha.token, 'GET', `/issues/${e2.id}`);
+  expect('… and leaves its old epic', r.data.children.some((c) => c.id === t2.id), false);
+
+  // The Versions page's "Move to other version": single tasks inside an epic, into an epic of the target version.
+  const src = await epic(v2.id);
+  const [k1, k2] = [
+    (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Kid 1', epic_id: src.id })).data,
+    (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Kid 2', epic_id: src.id })).data,
+  ];
+  const dest = await epic(v3.id);
+  const moveUrl = `/projects/${P.id}/versions/${v2.id}/move-unfinished`;
+  r = await call(bob.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k1.id] });
+  expect('a Team Member cannot use Move to other version', r.status, 403);
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k1.id], epic_id: e1.id });
+  expect('the epic must be in the target version', r.status, 400);
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k1.id], epic_id: dest.id });
+  expect('one task of an epic moves on its own', [r.status, r.data.moved], [200, 1]);
+  const [g1, g2, gs] = await Promise.all([k1, k2, src].map(async (x) => (await call(neha.token, 'GET', `/issues/${x.id}`)).data));
+  expect('… into the chosen epic of the target version', [g1.epic_id, g1.version_id], [dest.id, v3.id]);
+  expect('… while its old epic and the other tasks stay', [g2.epic_id, g2.version_id, gs.version_id], [src.id, v2.id, v2.id]);
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k2.id] });
+  const g2b = (await call(neha.token, 'GET', `/issues/${k2.id}`)).data;
+  expect('without an epic the task leaves its epic', [r.status, g2b.epic_id, g2b.version_id], [200, null, v3.id]);
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k2.id] });
+  expect('a task no longer in this version is refused', r.status, 400);
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, issue_ids: [] });
+  expect('moving nothing is refused', r.status, 400);
+
+  // Moving into an epic of another version: the task takes the epic's end date (or the version's, if it has none).
+  const dated = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Dated epic', type: 'epic', version_id: v3.id, due_date: v3.start_date })).data;
+  const t3 = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Has a date', epic_id: e2.id, due_date: v2.end_date })).data;
+  r = await call(neha.token, 'PATCH', `/issues/${t3.id}`, { epic_id: dated.id });
+  expect('task window: the task takes the end date of its new epic', [r.status, r.data.due_date], [200, v3.start_date]);
+  const undated = await epic(v3.id);
+  const t4 = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'No date', epic_id: e2.id })).data;
+  r = await call(neha.token, 'PATCH', `/issues/${t4.id}`, { epic_id: undated.id });
+  expect('… or the end of that version when the epic has no date', [r.status, r.data.due_date], [200, v3.end_date]);
+  const k3 = (await call(neha.token, 'POST', `/projects/${P.id}/issues`, { title: 'Kid 3', epic_id: src.id, due_date: v2.end_date })).data;
+  r = await call(neha.token, 'POST', moveUrl, { to_version_id: v3.id, task_ids: [k3.id], epic_id: dated.id });
+  const g3 = (await call(neha.token, 'GET', `/issues/${k3.id}`)).data;
+  expect('Move to other version: the task takes the epic’s end date', [r.status, g3.due_date], [200, v3.start_date]);
+}
+
 async function migrationTests() {
   console.log('\n— Migration —');
   const db = new Database(env.SQLITE_FILE);
@@ -325,6 +404,7 @@ try {
   if (seed.status !== 0) throw new Error(`Seeding failed:\n${seed.stdout}${seed.stderr}`);
   await startServer();
   await apiTests();
+  await epicMoveTests();
   await stopServer();
   await migrationTests();
 } catch (err) {

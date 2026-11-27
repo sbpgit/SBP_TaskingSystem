@@ -5,6 +5,7 @@ import { useAuth } from '../AuthContext.jsx';
 import { useProject } from '../hooks.js';
 import { Avatar, Modal, RoleBadge } from './Bits.jsx';
 import Brand from './Brand.jsx';
+import { SHOW_CLIENTS } from '../constants.js';
 
 function ProjectSidebar({ projectId }) {
   const { project } = useProject(projectId);
@@ -14,7 +15,7 @@ function ProjectSidebar({ projectId }) {
         <div className="project-badge">{project?.key?.slice(0, 2) || '…'}</div>
         <div>
           <div className="sidebar-project-name">{project?.name || 'Loading…'}</div>
-          <div className="muted small">{project?.team_name ? `${project.team_name} · project` : 'No client'}</div>
+          <div className="muted small">{!SHOW_CLIENTS ? 'Project' : project?.team_name ? `${project.team_name} · project` : 'No client'}</div>
         </div>
       </div>
       <nav className="sidebar-nav">
@@ -132,7 +133,7 @@ function ProfileMenu() {
               </div>
             </div>
           </div>
-          {user.teams?.length > 0 && (
+          {SHOW_CLIENTS && user.teams?.length > 0 && (
             <div className="profile-section muted small">
               {user.teams.length === 1 ? 'Client' : 'Clients'}: {user.teams.map((t) => t.name).join(', ')}
             </div>
@@ -170,7 +171,7 @@ export default function Layout() {
           <Brand />
         </NavLink>
         <nav className="topnav">
-          {isSuperAdmin ? (
+          {!SHOW_CLIENTS ? null : isSuperAdmin ? (
             <NavLink to="/clients">Clients</NavLink>
           ) : user.role === 'manager' ? (
             <NavLink to="/clients">My clients</NavLink>

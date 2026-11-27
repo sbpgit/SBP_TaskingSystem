@@ -1,7 +1,7 @@
 const express = require('express');
 const { getPool, isTeamMember, seesProject } = require('../db');
 const { isDone, isActive, getStages, firstStage, STATUS, NEW_TASK_STATUSES, workflowFor, resolveMove } = require('../stages');
-const { getVersions, currentVersion, findVersion, dueDateError } = require('../versions');
+const { getVersions, currentVersion, findVersion, dueDateError, epicDueDate } = require('../versions');
 const { getRuns, getTaskSets, doneBlockedByTests, plansToAttach, attachPlan, setsToAttach, attachSet } = require('../tests');
 const {
   isSuperAdmin,
@@ -342,9 +342,32 @@ router.patch('/issues/:id', async (req, res) => {
 
   // Moving work to another version is reserved for Super Admins and the client's Managers.
   // A task in an epic moves with its epic; moving an epic moves all its tasks.
+  // Putting a task into an epic of another version moves the task to that version too.
   let newVersion = existing.version_id;
-  if (body.version_id !== undefined && Number(body.version_id) !== Number(existing.version_id)) {
-    if (!canManageProject(req.user, projectOf(existing))) {
+  const canMoveVersion = canManageProject(req.user, projectOf(existing));
+  const otherVersion = (v) => v != null && Number(v) !== Number(existing.version_id);
+
+  // Epics cannot be nested: an epic never has an epic of its own.
+  if (newType === 'epic' && (existing.epic_id || body.epic_id)) body.epic_id = null;
+  const joinsEpic = newType !== 'epic' && body.epic_id && Number(body.epic_id) !== Number(existing.epic_id);
+
+  if (joinsEpic) {
+    const epicError = await checkEpic(db, body.epic_id, existing.project_id, existing.id);
+    if (epicError) return res.status(400).json({ error: epicError });
+    const target = await epicVersion(db, body.epic_id);
+    if (body.version_id !== undefined && target != null && Number(body.version_id) !== Number(target)) {
+      return res.status(400).json({ error: 'A task always goes into the version of its epic' });
+    }
+    if (otherVersion(target)) {
+      if (!canMoveVersion) {
+        return res.status(403).json({ error: "Only a Super Admin or this client's Manager can move a task to an epic in another version" });
+      }
+      newVersion = Number(target);
+      // The task takes the end date of its new epic (or of that version), unless a due date is given too.
+      if (body.due_date === undefined) body.due_date = await epicDueDate(db, body.epic_id);
+    }
+  } else if (body.version_id !== undefined && otherVersion(body.version_id)) {
+    if (!canMoveVersion) {
       return res.status(403).json({ error: "Only a Super Admin or this client's Manager can move tasks to another version" });
     }
     if (!(await findVersion(db, existing.project_id, body.version_id))) {
@@ -355,14 +378,6 @@ router.patch('/issues/:id', async (req, res) => {
       return res.status(400).json({ error: `This task is part of epic ${existing.epic_key}. Move the epic, or take the task out of the epic first.` });
     }
     newVersion = Number(body.version_id);
-  }
-
-  // Epics cannot be nested: an epic never has an epic of its own.
-  if (newType === 'epic') {
-    if (existing.epic_id || body.epic_id) body.epic_id = null;
-  } else if (body.epic_id) {
-    const epicError = await checkEpic(db, body.epic_id, existing.project_id, existing.id, newVersion);
-    if (epicError) return res.status(400).json({ error: epicError });
   }
 
   // A stage / status change goes through the workflow: { substatus } (a status) or { status } (a stage).

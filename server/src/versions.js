@@ -95,7 +95,20 @@ function dueDateError(version, due) {
   return null;
 }
 
+// The due date a task gets when it moves into an epic of another version: the epic's own due date, or, when the
+// epic has none (or one outside its version), the end date of the epic's version.
+async function epicDueDate(db, epicId) {
+  const [[e]] = await db.query(
+    'SELECT i.due_date, v.start_date, v.end_date FROM issues i LEFT JOIN project_versions v ON v.id = i.version_id WHERE i.id = ?',
+    [epicId]
+  );
+  if (!e) return null;
+  const inside = e.due_date && (!e.start_date || (e.due_date >= e.start_date && e.due_date <= e.end_date));
+  return inside ? e.due_date : e.end_date || null;
+}
+
 module.exports = {
+  epicDueDate,
   dueDateError,
   localDate,
   addDays,

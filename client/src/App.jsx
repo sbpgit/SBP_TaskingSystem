@@ -20,6 +20,7 @@ import EmployeeReport from './pages/EmployeeReport.jsx';
 import { TestScripts, TestSets, TestScriptPage, TestSetPage } from './pages/Tests.jsx';
 import { TestRunPage, TaskSetPage } from './pages/TestRun.jsx';
 import Versions from './pages/Versions.jsx';
+import { SHOW_CLIENTS } from './constants.js';
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -42,16 +43,16 @@ export default function App() {
           </Protected>
         }
       >
-        {/* Everyone lands on Clients after login: Super Admins see all clients, Managers of several clients
-            see theirs, everyone else goes straight to their own client. */}
-        <Route path="/" element={<Navigate to="/clients" replace />} />
+        {/* Everyone lands on Clients after login (Projects while clients are hidden): Super Admins see all
+            clients, Managers of several clients see theirs, everyone else goes straight to their own client. */}
+        <Route path="/" element={<Navigate to={SHOW_CLIENTS ? '/clients' : '/projects'} replace />} />
         <Route path="/projects" element={<Projects />} />
         <Route path="/my-tasks" element={<MyTasks />} />
         <Route path="/my-issues" element={<Navigate to="/my-tasks" replace />} />
         <Route path="/employees" element={<Employees />} />
         <Route path="/employees/:employeeId" element={<EmployeeDetail />} />
-        <Route path="/clients" element={<Teams />} />
-        <Route path="/clients/:teamId" element={<TeamDetail />} />
+        <Route path="/clients" element={SHOW_CLIENTS ? <Teams /> : <Navigate to="/projects" replace />} />
+        <Route path="/clients/:teamId" element={SHOW_CLIENTS ? <TeamDetail /> : <Navigate to="/projects" replace />} />
         <Route path="/teams" element={<Navigate to="/clients" replace />} />
         <Route path="/projects/:projectId/board" element={<Board />} />
         <Route path="/projects/:projectId/backlog" element={<Backlog />} />
